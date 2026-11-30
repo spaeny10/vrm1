@@ -34,8 +34,10 @@ function weatherWord(code) {
     const hit = WMO.find(([max]) => code <= max)
     return hit ? hit[1] : null
 }
+// The API reports °C and km/h; the map shows °F and mph.
+const toF = (c) => c * 9 / 5 + 32
 // Whole degrees, and never "-0"
-const fmtTemp = (n) => `${Math.round(n) || 0}°C`
+const fmtTemp = (c) => `${Math.round(toF(c)) || 0}°F`
 function weatherShort(w) {
     if (!w || w.temperature == null) return null
     return [fmtTemp(w.temperature), weatherWord(w.weather_code)].filter(Boolean).join(' · ')
@@ -44,7 +46,7 @@ function weatherLong(w) {
     if (!w) return null
     return [
         weatherShort(w),
-        w.wind_speed_kmh != null ? `wind ${Math.round(w.wind_speed_kmh)} km/h` : null,
+        w.wind_speed_kmh != null ? `wind ${Math.round(w.wind_speed_kmh * 0.621371)} mph` : null,
         w.cloud_cover_pct != null ? `${Math.round(w.cloud_cover_pct)}% cloud` : null,
     ].filter(Boolean).join(' · ')
 }
@@ -54,7 +56,7 @@ function weatherLong(w) {
 const isFreezing = (s) => s.freeze === 'now' || s.freeze === 'forecast'
 // The coldest a site gets: now, or at any hour of the next 24
 const coldest = (s) => Math.min(s.tempNow ?? Infinity, s.tempLow ?? Infinity)
-const dropsFurther = (s) => s.tempLow != null && (s.tempNow == null || Math.round(s.tempLow) < Math.round(s.tempNow))
+const dropsFurther = (s) => s.tempLow != null && (s.tempNow == null || Math.round(toF(s.tempLow)) < Math.round(toF(s.tempNow)))
 function freezeShort(s) {
     if (!isFreezing(s)) return null
     if (s.tempNow == null) return `low ${fmtTemp(s.tempLow)}`
@@ -273,7 +275,7 @@ export default function MapView() {
                                 {loading ? <Loading /> : visible.length === 0 ? (
                                     <Empty compact title={filter === 'issues' ? 'No sites have issues' : freezeMode ? 'No sites are freezing' : 'No sites here'}>
                                         {filter === 'issues' ? 'Every site is healthy right now.'
-                                            : freezeMode ? (mapQ.data ? `No site is at or below ${freezeLimit}°C now or in the next 24 hours.` : 'Temperatures are still loading.')
+                                            : freezeMode ? (mapQ.data ? `No site is at or below ${fmtTemp(freezeLimit)} now or in the next 24 hours.` : 'Temperatures are still loading.')
                                                 : 'Try a different filter.'}
                                     </Empty>
                                 ) : (
@@ -295,7 +297,7 @@ export default function MapView() {
                             <div className="card-foot" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                                 {freezeMode && (
                                     <div style={{ flexBasis: '100%' }}>
-                                        Outside air at or below {freezeLimit}°C now or within 24 hours.
+                                        Outside air at or below {fmtTemp(freezeLimit)} now or within 24 hours.
                                         {counts.noTemp > 0 && ` No temperature yet for ${plural(counts.noTemp, 'site')}.`}
                                     </div>
                                 )}
