@@ -9,7 +9,7 @@ import { plural } from '../../ui/format'
 // The name the customer uses for a site lives in Odoo, in the subscription's Customer
 // Reference. This shows which job OMNI thinks each site is, and the open requests it
 // would put on a site because their subject names the job.
-const HOW = { state: 'Only job in that state', only: 'Customer’s only job' }
+const HOW = { state: 'Only job in that state', left: 'Only job left for that town', only: 'Customer’s only job' }
 
 export default function JobNamesPanel({ canApply }) {
     const toast = useToast()

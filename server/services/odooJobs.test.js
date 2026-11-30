@@ -16,7 +16,8 @@ const JACO = co(43, 'Jaco');
 const JACO_GC = co(44, 'Jaco General Contractor');
 const SLAM = co(45, 'Sports Leadership and Management');
 const CROSSLAND = co(46, 'CROSSLAND CONSTRUCTION COMPANY, INC.');
-const PARTNERS = [GARRETT, CHEROKEE, CONCO, JACO, JACO_GC, SLAM, CROSSLAND];
+const RIDGEMONT = co(47, 'Ridgemont Commercial Construction');
+const PARTNERS = [GARRETT, CHEROKEE, CONCO, JACO, JACO_GC, SLAM, CROSSLAND, RIDGEMONT];
 // OMNI's customers, tied to their Odoo records
 const COMPANIES = PARTNERS.map(p => ({ id: p.id + 100, name: p.name, odoo_partner_id: p.id }));
 
@@ -45,6 +46,8 @@ const SUBS = build([
     sub(CROSSLAND, '24KS37 - Wilks Stadium WSU'),
     sub(CROSSLAND, 'Celina HS Football Stadium - Job # 25TX08'),
     sub(CROSSLAND, "Dave Galyen's opportunity"),
+    sub(RIDGEMONT, 'Rosamond Crossing - SEC - Job #2500201'),
+    sub(RIDGEMONT, 'Rosamond Crossing - NEC - 2500301'),
 ]);
 const SITES = [
     { id: 1, name: 'Big View HQ', is_headquarters: true, company_id: null },
@@ -63,6 +66,7 @@ const SITES = [
     { id: 32, name: 'Ford County, Kansas', company_id: 143 },
     { id: 33, name: 'Henderson, Nevada', company_id: 145 },
     { id: 34, name: 'Wichita, Kansas #14', company_id: 146 },
+    { id: 35, name: 'Anna, Texas', address: 'Rosamond Parkway, Anna, Texas', company_id: 147 },
 ];
 const ROWS = [row(550, 19), row(551, 20), row(620, 31), row(508, 34), row(536, 1), row(514, 24), row(537, 24), row(516, 25), row(528, 26)];
 const VEHICLES = [
@@ -107,10 +111,17 @@ test('Odoo’s location for a trailer on the site counts as a description of the
     assert.equal(jobAt(31), '25039-Hotel Indigo O’Rourke Wichita');         // the site has no customer; the trailer's does
 });
 
-test('two jobs in one town and nothing to tell them apart: no name, and it is reported', () => {
-    assert.equal(jobAt(20), null);
-    const tie = found.ambiguous.find(a => a.site_id === 20);
-    assert.deepEqual(tie.jobs.map(j => j.ref).sort(), ['Flying Horse Co Springs', 'Notary.Powers Place Colorado Springs 3BVT']);
+test('two jobs fit one site and nothing tells them apart: no name, and it is reported', () => {
+    assert.equal(jobAt(35), null);
+    const tie = found.ambiguous.find(a => a.site_id === 35);
+    assert.deepEqual(tie.jobs.map(j => j.ref).sort(), ['Rosamond Crossing - NEC - 2500301', 'Rosamond Crossing - SEC - Job #2500201']);
+});
+
+test('two jobs fit, and the other one already has its own site: this is the one that is left', () => {
+    assert.equal(jobAt(19), 'Notary.Powers Place Colorado Springs 3BVT');
+    assert.equal(jobAt(20), 'Flying Horse Co Springs');
+    assert.equal(howAt(20), 'left');
+    assert.equal(jobAt(25), 'Flying Horse Co Springs');
 });
 
 test('what is left pairs off when there is one job and one site left in a state', () => {
@@ -127,17 +138,15 @@ test('a customer with one job and one site: that site is that job, across a nami
 
 test('the yard never gets a job name, and a job with no site is listed', () => {
     assert.equal(jobAt(1), null);
-    assert.ok(found.unplaced.some(j => j.ref === 'Flying Horse Co Springs'));
     assert.ok(found.unplaced.some(j => j.ref === 'Celina HS Football Stadium - Job # 25TX08'));
     assert.equal(found.unplaced.some(j => j.ref === 'Lo Hi Denver'), false);
 });
 
 test('a trailer that has moved does not take its old job with it', () => {
     assert.equal(jobAt(24), null);              // "Havanah" and a Denver address, on a Kansas site: Havana is Centennial, Lo Hi is Denver
-    assert.equal(jobAt(25), null);              // "Havanah" on a Colorado Springs site: Havana is still Centennial
+    assert.notEqual(jobAt(25), 'Havana centennial, Colorado');   // "Havanah" on a Colorado Springs site: Havana is still Centennial
     assert.equal(jobAt(26), null);              // Odoo has this trailer in Colorado; the site is in Florida
     assert.equal(jobAt(17), 'Havana centennial, Colorado');
-    assert.ok(found.ambiguous.some(a => a.site_id === 25));
 });
 
 test('a job naming another state is not this site’s job', () => {

@@ -80,6 +80,7 @@ const brief = (j, how) => ({ order_id: j.order_id, order_name: j.order_name, ref
 // }
 // how: 'name'  the reference and the site (or its trailers' Odoo locations) share a telling word
 //      'state' the customer's only job in that state, at their only unnamed site in that state
+//      'left'  two of the customer's jobs fit, and the other one is already somewhere else
 //      'only'  the customer's one job, at their one site
 // Odoo's Location for a trailer describes the job Odoo thinks it is on, which is not always
 // where the trailer is: one that names another state is ignored, and a job that some site's
@@ -134,6 +135,9 @@ export function siteJobs({ subs = [], rows = [], vehicles = [], partners = [], s
         }
         // 2. what is left over pairs off when there is only one way to do it
         const taken = new Set(f.places.filter(p => p.picked).map(p => p.picked.order_id));
+        // Several jobs fit a site equally, and all but one of them already have a site of their own
+        const leftover = f.places.filter(p => !p.picked && p.tied).map(p => ({ p, left: p.tied.filter(j => !taken.has(j.order_id)) })).filter(x => x.left.length === 1);
+        for (const { p, left } of leftover) { p.picked = { ...left[0], how: 'left' }; taken.add(left[0].order_id); }
         const freeJobs = f.jobs.filter(j => !taken.has(j.order_id));
         const freePlaces = f.places.filter(p => !p.picked);
         if (f.jobs.length === 1 && f.places.length === 1 && freePlaces.length === 1) {
