@@ -9,6 +9,7 @@ import { vrmFetch, extractDiagValue, extractVrmTimestamp } from './vrmClient.js'
 import { insertSnapshot, pruneOldData, upsertTrailerAssignment } from '../db.js';
 import { isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { updateDailyEnergy } from './energy.js';
+import { estimateSoc } from './soc.js';
 import { fetchSolarIrradiance } from './weather.js';
 import { syncOfflineRequests } from './autoRequests.js';
 import { computeAlerts, persistAlertHistory, refreshTrailerJobSiteMap } from './alerts.js';
@@ -89,12 +90,22 @@ export async function pollAllSites() {
 
                     const vrmTs = extractVrmTimestamp(records);
 
+                    // The percentage: OMNI's own, from the pack voltage. The BMS's figure is kept beside it.
+                    const reportedSoc = extractDiagValue(records, 'SOC') ?? extractDiagValue(records, 'bs');
+                    const before = snapshotCache.get(site.idSite);
+                    const ownSoc = estimateSoc(
+                        { voltage: batteryVoltage, powerW: battPower, chargeState: extractDiagValue(records, 'ScS') },
+                        before?.soc_from === 'voltage' ? { soc: before.battery_soc, at: before.timestamp } : null,
+                        Date.now(), TRAILER_SPECS.battery.total_wh);
+
                     const snapshot = {
                         site_id: site.idSite,
                         site_name: site.name,
                         timestamp: Date.now(),
                         vrm_timestamp: vrmTs,
-                        battery_soc: extractDiagValue(records, 'SOC') ?? extractDiagValue(records, 'bs'),
+                        battery_soc: ownSoc ?? reportedSoc,
+                        battery_soc_reported: reportedSoc,
+                        soc_from: ownSoc != null ? 'voltage' : 'bms',
                         battery_voltage: batteryVoltage,
                         battery_current: extractDiagValue(records, 'I') ?? extractDiagValue(records, 'bc'),
                         battery_temp: extractDiagValue(records, 'BT') ?? extractDiagValue(records, 'bT'),
@@ -165,6 +176,8 @@ export async function pollAllSites() {
                                     load_state: loadState,
                                     dc_load_watts: dcLoadW,
                                     inverter_mode: inverterMode,
+                                    reported_soc: reportedSoc,
+                                    soc_from: snapshot.soc_from,
                                 },
                                 raw_solar: {
                                     mppt_state: mpptState,

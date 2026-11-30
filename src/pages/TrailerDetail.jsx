@@ -78,7 +78,9 @@ export default function TrailerDetail() {
     const intel = intelData?.intelligence || null
 
     // Metrics: live diagnostics first, board row as fallback
-    const soc = d.soc ?? row?.soc
+    // The percentage is OMNI's own, worked out from voltage; the BMS's figure is shown beside it, not used
+    const soc = row?.soc ?? row?.last_soc ?? d.soc
+    const bmsSoc = row?.bms_soc ?? d.soc
     const solarW = d.solarW ?? row?.solar_w
     const yieldToday = d.yieldToday ?? row?.yield_today_kwh
     const expected = row?.expected_yield_kwh ?? (intel ? intel.location.expected_daily_yield_wh / 1000 : null)
@@ -159,7 +161,7 @@ export default function TrailerDetail() {
             {isVrm ? (
                 <Stats>
                     <Stat label="Battery" value={soc != null ? fmtPct(soc) : '—'} tone={stale ? null : soc != null ? toneOf(socTone(soc)) : null}
-                        hint={lastHint || [d.voltage != null && `${Number(d.voltage).toFixed(1)} V`, d.current != null && `${d.current > 0 ? 'charging' : d.current < 0 ? 'discharging' : 'idle'} ${Math.abs(d.current).toFixed(1)} A`].filter(Boolean).join(' · ') || null} />
+                        hint={lastHint || [d.voltage != null && `from ${Number(d.voltage).toFixed(1)} V`, bmsSoc != null && Math.abs(bmsSoc - (soc ?? bmsSoc)) >= 5 && `BMS says ${Math.round(bmsSoc)}%`, d.current != null && `${d.current > 0 ? 'charging' : d.current < 0 ? 'discharging' : 'idle'} ${Math.abs(d.current).toFixed(1)} A`].filter(Boolean).join(' · ') || null} />
                     <Stat label="Solar now" value={solarW != null ? fmtWatts(solarW) : '—'} hint={lastHint || d.chargeState || null} />
                     <Stat label="Solar today" value={yieldToday != null ? Number(yieldToday).toFixed(1) : '—'} unit={yieldToday != null ? 'kWh' : null}
                         hint={lastHint || (expected ? `of ${fmtKwh(expected)} expected` : null)} />

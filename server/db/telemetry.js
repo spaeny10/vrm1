@@ -1,4 +1,5 @@
 import { pool } from './core.js';
+import { withOwnSoc } from '../services/soc.js';
 
 export async function insertSnapshot(snapshot) {
     if (!pool) return;
@@ -47,7 +48,7 @@ export async function getHistory(siteId, startTs, endTs) {
      ORDER BY timestamp ASC`,
         [siteId, startTs, endTs]
     );
-    return result.rows;
+    return result.rows.map(withOwnSoc);
 }
 
 // Each trailer's reading closest to `at` (within `windowMs` either side), for trends.
@@ -55,13 +56,13 @@ export async function getHistory(siteId, startTs, endTs) {
 export async function getSnapshotsNear(at, windowMs = 15 * 60 * 1000) {
     if (!pool) return [];
     const result = await pool.query(
-        `SELECT DISTINCT ON (site_id) site_id, battery_voltage, battery_soc, solar_watts, timestamp
+        `SELECT DISTINCT ON (site_id) site_id, battery_voltage, battery_soc, solar_watts, timestamp, raw_battery->>'soc_from' AS soc_from
            FROM site_snapshots
           WHERE timestamp BETWEEN $1 AND $2
           ORDER BY site_id, abs(timestamp - $3)`,
         [at - windowMs, at + windowMs, at]
     );
-    return result.rows;
+    return result.rows.map(withOwnSoc);
 }
 
 export async function getLatestSnapshots() {

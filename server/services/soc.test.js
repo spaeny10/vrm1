@@ -1,0 +1,88 @@
+// Battery percentage from voltage: the LiFePO4 curve, and how fast the figure may move.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { socFromVoltage, estimateSoc } from './soc.js';
+
+const CAP = 11776;                       // Wh
+const MIN = 60 * 1000, HOUR = 60 * MIN;
+const near = (a, b, tol = 0.11) => assert.ok(Math.abs(a - b) <= tol, `${a} is not about ${b}`);
+
+test('the usual LiFePO4 chart for a 25.6 V pack', () => {
+    assert.equal(socFromVoltage(27.2), 100);
+    assert.equal(socFromVoltage(28.4), 100);                // charging voltage: still just "full"
+    assert.equal(socFromVoltage(26.8), 90);
+    assert.equal(socFromVoltage(26.4), 70);
+    assert.equal(socFromVoltage(26.0), 40);
+    assert.equal(socFromVoltage(25.6), 20);
+    assert.equal(socFromVoltage(24.0), 10);
+    assert.equal(socFromVoltage(22.4), 0);                  // where this pack's BMS cuts off
+    assert.equal(socFromVoltage(21.0), 0);
+});
+
+test('between the chart’s points the figure is read off the line', () => {
+    near(socFromVoltage(26.5), 76.3);
+    near(socFromVoltage(26.6), 81.7);
+    near(socFromVoltage(26.9), 92.5);
+    near(socFromVoltage(25.8), 31.7);
+    near(socFromVoltage(25.0), 16.3);
+    assert.ok(socFromVoltage(26.1) > socFromVoltage(26.0) && socFromVoltage(26.1) < socFromVoltage(26.2));
+});
+
+test('a reading that is no voltage at all gives no figure', () => {
+    for (const v of [null, undefined, '', 'abc', 0, 3.3, 99]) assert.equal(socFromVoltage(v), null, String(v));
+    assert.equal(estimateSoc({ voltage: null, powerW: 0 }, { soc: 50, at: 0 }, HOUR, CAP), null);
+});
+
+test('with nothing to go on, the figure is what the voltage says', () => {
+    near(estimateSoc({ voltage: 26.5, powerW: -120, chargeState: 0 }, null, 0, CAP), 76.25);
+    near(estimateSoc({ voltage: 26.5, powerW: -120, chargeState: 0 }, { soc: 20, at: 0 }, 7 * HOUR, CAP), 76.25);   // too old to build on
+});
+
+test('the charger reporting float means full, whatever the voltage has settled to', () => {
+    assert.equal(estimateSoc({ voltage: 26.9, powerW: 0, chargeState: 5 }, { soc: 71, at: 0 }, 5 * MIN, CAP), 100);
+    assert.equal(estimateSoc({ voltage: 27.4, powerW: -104, chargeState: 5 }, null, 0, CAP), 100);
+    // ...but a float flag on a pack sitting at 25.3 V is not a full battery
+    near(estimateSoc({ voltage: 25.26, powerW: 0, chargeState: 5 }, null, 0, CAP), 17.9, 0.2);
+});
+
+test('charging voltage does not make a half-empty battery look full', () => {
+    // 45% at dawn; the sun comes up and pushes the pack to 26.9 V (92% on the chart) with 900 W going in
+    const got = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, 5 * MIN, CAP);
+    assert.ok(got > 45 && got < 47, `went to ${got}`);
+    // after an hour of that it has risen by about what 900 W could do, not to 92
+    let soc = 45;
+    for (let t = 5; t <= 60; t += 5) soc = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc, at: (t - 5) * MIN }, t * MIN, CAP);
+    assert.ok(soc > 52 && soc < 60, `after an hour: ${soc}`);
+});
+
+test('after dusk the figure comes down at the pace of the load, towards what the voltage says', () => {
+    // full at dusk; the pack settles to 26.5 V (76%) under a 120 W load
+    let soc = 100;
+    const at = (t) => estimateSoc({ voltage: 26.5, powerW: -120, chargeState: 0 }, { soc, at: (t - 5) * MIN }, t * MIN, CAP);
+    soc = at(5);
+    assert.ok(soc > 99 && soc < 100, `first reading: ${soc}`);
+    for (let t = 10; t <= 60; t += 5) soc = at(t);
+    assert.ok(soc > 95 && soc < 98, `after an hour: ${soc}`);
+    for (let t = 65; t <= 14 * 60; t += 5) soc = at(t);
+    near(soc, 76.25);                                         // by morning it is where the voltage puts it
+});
+
+test('a low reading is taken at once, and stays while nothing is charging it', () => {
+    assert.equal(estimateSoc({ voltage: 25.6, powerW: -120, chargeState: 0 }, { soc: 64, at: 0 }, 5 * MIN, CAP), 20);
+    assert.equal(estimateSoc({ voltage: 24.0, powerW: 0, chargeState: 0 }, { soc: 20, at: 0 }, 5 * MIN, CAP), 10);
+    // ...and the morning sun lifting the voltage does not clear it straight away
+    const got = estimateSoc({ voltage: 26.6, powerW: 400, chargeState: 3 }, { soc: 20, at: 0 }, 5 * MIN, CAP);
+    assert.ok(got > 20 && got < 21, `went to ${got}`);
+});
+
+test('no power figure: the figure still drifts to the voltage, slowly', () => {
+    const up = estimateSoc({ voltage: 26.8, powerW: null, chargeState: 3 }, { soc: 60, at: 0 }, HOUR, CAP);
+    near(up, 61);
+    const down = estimateSoc({ voltage: 26.4, powerW: undefined, chargeState: 0 }, { soc: 90, at: 0 }, HOUR, CAP);
+    near(down, 88);
+});
+
+test('the figure never leaves 0 to 100', () => {
+    assert.equal(estimateSoc({ voltage: 27.3, powerW: 1200, chargeState: 4 }, { soc: 99.9, at: 0 }, HOUR, CAP), 100);
+    assert.equal(estimateSoc({ voltage: 22.0, powerW: -500, chargeState: 0 }, { soc: 3, at: 0 }, HOUR, CAP), 0);
+});

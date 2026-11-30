@@ -100,6 +100,11 @@ export async function buildTrailerBoard() {
             grade: grade?.grade || null,
             deficit_streak: u.in_service ? (alertsMap[u.site_id] || 0) : 0,
             soc: live ? snap.battery_soc : null,
+            // The percentage is OMNI's own, from voltage. Beside it: the last figure when the trailer has gone
+            // quiet, the pack voltage it rests on, and what the BMS says (which is not relied on).
+            last_soc: snap?.battery_soc ?? null,
+            voltage: snap?.battery_voltage ?? null,
+            bms_soc: snap?.battery_soc_reported ?? null,
             battery_temp: live ? snap.battery_temp : null,
             solar_w: live ? snap.solar_watts : null,
             load_w: live ? snap.dc_load_watts : null,

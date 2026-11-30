@@ -84,7 +84,7 @@ import { loadSolarScoreConfig, computeTrailerIntelligence, computeHealthGrade, c
 import { updateDailyEnergy, seedDailyEnergyFromDb } from './services/energy.js';
 import { refreshTrailerJobSiteMap, computeAlerts, isRealDeficit, persistAlertHistory } from './services/alerts.js';
 import { checkGeofences, detectGpsChanges } from './services/geofence.js';
-import { computeYesterdayMetrics } from './services/analyticsJobs.js';
+import { computeYesterdayMetrics, recountDailyBattery } from './services/analyticsJobs.js';
 import { generateEmbeddingsAsync } from './services/embeddingsJob.js';
 import {
     RATE_PERIOD_DAYS, RENTAL_TRANSITIONS, billingDays, computeAccrued, computeAccruedThisMonth,
@@ -384,6 +384,8 @@ async function start() {
             console.error('  Daily solar recount failed:', err.message);
         }
         await seedDailyEnergyFromDb();
+        // The last month's daily battery figures, worked out again from voltage (once, in the background)
+        setTimeout(() => { recountDailyBattery(); }, 60 * 1000);
 
         // Seed default admin user if no users exist
         try {

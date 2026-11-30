@@ -1,4 +1,5 @@
 import { pool } from './core.js';
+import { storedSocSql } from '../services/soc.js';
 
 export async function computeDailyMetrics(dateStr) {
     // Compute daily metrics for a given date (YYYY-MM-DD) from site_snapshots + pepwave_snapshots
@@ -13,9 +14,9 @@ export async function computeDailyMetrics(dateStr) {
         SELECT
             $1::date as date,
             ss.site_id,
-            AVG(ss.battery_soc) as avg_soc,
-            MIN(ss.battery_soc) as min_soc,
-            MAX(ss.battery_soc) as max_soc,
+            AVG(${storedSocSql('ss')}) as avg_soc,
+            MIN(${storedSocSql('ss')}) as min_soc,
+            MAX(${storedSocSql('ss')}) as max_soc,
             MAX(ss.solar_yield_today) as solar_yield_kwh,
             AVG(ss.battery_voltage) as avg_voltage,
             (SELECT AVG(ps.signal_bar) FROM pepwave_snapshots ps

@@ -3,6 +3,7 @@
 // that summarise a trailer's recent past. Nothing here writes.
 // ============================================================
 import { pool } from './core.js';
+import { storedSocSql } from '../services/soc.js';
 
 const HOUR = 3600 * 1000;
 
@@ -12,7 +13,7 @@ export async function getPowerBuckets(siteIds, hours = 48, bucketHours = 6, now 
     if (!pool || !ids.length) return [];
     const r = await pool.query(
         `SELECT floor((timestamp - $2) / $3)::int AS bucket,
-                MIN(battery_soc) AS soc_min, MAX(battery_soc) AS soc_max,
+                MIN(${storedSocSql()}) AS soc_min, MAX(${storedSocSql()}) AS soc_max,
                 AVG(battery_voltage) AS volts, MAX(solar_watts) AS solar_max, AVG(dc_load_watts) AS load_avg, COUNT(*)::int AS readings
            FROM site_snapshots
           WHERE site_id = ANY($1::int[]) AND timestamp >= $2 AND timestamp <= $4
