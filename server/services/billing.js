@@ -41,6 +41,26 @@ export async function buildPricingContext() {
     return { cardsByProductTerm, tiers, windows };
 }
 
+// A rental priced from Odoo carries Odoo's price and Odoo's billing cycle exactly:
+// a monthly price bills by calendar month, a 28-day price by 28-day cycle, and no
+// OMNI rate card or volume discount is applied on top (Odoo's discount is already in the price).
+const NO_TIERS = [];
+export const RATE_CYCLES = ['calendar_month', '28_day'];
+export function fixedCycleCard(r) {
+    if (!r.rate_amount || !RATE_CYCLES.includes(r.rate_cycle)) return null;
+    return { billing_cycle: r.rate_cycle, base_rate: Number(r.rate_amount) };
+}
+
+// What the accrual engine prices a rental from: a fixed price on its own cycle, or the
+// rate card with the customer's volume tier. Null for hand-entered rates (priced per day).
+function engineBasis(r, ctx) {
+    const fixed = fixedCycleCard(r);
+    if (fixed) return { card: fixed, tiers: NO_TIERS, countAt: () => 1, fixed: true };
+    if (r.rate_amount) return null;
+    const card = rentalRateCard(r, ctx);
+    return card ? { card, tiers: ctx.tiers, countAt: buildTierCounter(ctx.windows, r.company_id), fixed: false } : null;
+}
+
 export function rentalRateCard(r, ctx) {
     const product = r.product_code || 'BV1305';
     const term = r.commitment_term || 'monthly';
@@ -52,6 +72,17 @@ export function rentalRateCard(r, ctx) {
 // tier resolved dynamically per billing cycle.
 export function priceRental(r, ctx) {
     const rollback = r.rollback_amount ? Number(r.rollback_amount) : 0;
+
+    const fixed = fixedCycleCard(r);
+    if (fixed) {
+        const source = r.odoo_line_id != null ? 'odoo' : 'fixed';
+        const base = { ...r, pricing_source: source, days_on_rent: billingDays(r), effective_rate: fixed.base_rate, billing_cycle: fixed.billing_cycle, volume_tier: null };
+        if (!r.billing_start) return { ...base, accrued_amount: null, total_due: null };
+        const start = parseDateUTC(r.billing_start);
+        const end = r.billing_stop ? parseDateUTC(r.billing_stop) : parseDateUTC(new Date().toISOString());
+        const charges = computeCharges({ billingStart: start, billingEnd: end, rateCard: fixed, tiers: NO_TIERS, countAt: () => 1 });
+        return { ...base, accrued_amount: charges.accrued, total_due: Math.round((charges.accrued + rollback) * 100) / 100 };
+    }
 
     if (r.rate_amount) {
         const accrued = computeAccrued(r);
@@ -100,19 +131,19 @@ export function priceRental(r, ctx) {
 // Month-to-date accrual for rate-card rentals: full-window accrual minus
 // the accrual up to the end of last month
 export function computeMtdEngine(r, ctx) {
-    const card = rentalRateCard(r, ctx);
-    if (!card || !r.billing_start) return null;
-    const countAt = buildTierCounter(ctx.windows, r.company_id);
+    const basis = engineBasis(r, ctx);
+    if (!basis || !r.billing_start) return null;
+    const { card, tiers, countAt } = basis;
     const start = parseDateUTC(r.billing_start);
     const today = parseDateUTC(new Date().toISOString());
     const end = r.billing_stop ? parseDateUTC(r.billing_stop) : today;
     const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
-    const total = computeCharges({ billingStart: start, billingEnd: end, rateCard: card, tiers: ctx.tiers, countAt }).accrued;
+    const total = computeCharges({ billingStart: start, billingEnd: end, rateCard: card, tiers, countAt }).accrued;
     if (start >= monthStart) return total;
     const beforeMonth = computeCharges({
         billingStart: start,
         billingEnd: new Date(Math.min(monthStart.getTime() - 86400000, end.getTime())),
-        rateCard: card, tiers: ctx.tiers, countAt,
+        rateCard: card, tiers, countAt,
     }).accrued;
     return Math.round((total - beforeMonth) * 100) / 100;
 }
@@ -157,21 +188,21 @@ export function computeMonthCharges(r, ctx, month) {
     const win = monthWindow(r, month);
     if (!win) return null;
 
-    if (r.rate_amount) {
+    if (r.rate_amount && !fixedCycleCard(r)) {
         const perDay = Number(r.rate_amount) / (RATE_PERIOD_DAYS[r.rate_period] || 28);
         return { days: win.days, amount: Math.round(perDay * win.days * 100) / 100 };
     }
 
-    const card = rentalRateCard(r, ctx);
-    if (!card) return null;
-    const countAt = buildTierCounter(ctx.windows, r.company_id);
-    const upToEnd = computeCharges({ billingStart: win.start, billingEnd: win.to, rateCard: card, tiers: ctx.tiers, countAt }).accrued;
+    const basis = engineBasis(r, ctx);
+    if (!basis) return null;
+    const { card, tiers, countAt } = basis;
+    const upToEnd = computeCharges({ billingStart: win.start, billingEnd: win.to, rateCard: card, tiers, countAt }).accrued;
     let before = 0;
     if (win.from > win.start) {
         before = computeCharges({
             billingStart: win.start,
             billingEnd: new Date(win.from.getTime() - 86400000),
-            rateCard: card, tiers: ctx.tiers, countAt,
+            rateCard: card, tiers, countAt,
         }).accrued;
     }
     return { days: win.days, amount: Math.round((upToEnd - before) * 100) / 100 };

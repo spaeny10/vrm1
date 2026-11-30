@@ -417,10 +417,10 @@ function RentalForm({ rental, prefill, onSaved, onClose }) {
                 )}
                 <div className="form-row">
                     <Field label="Manual rate override ($)" hint="Leave blank to use the rate card">
-                        <input className="input" type="number" min="0" step="0.01" value={form.rate_amount} onChange={set('rate_amount')} />
+                        <input className="input" type="number" min="0" step="0.01" value={form.rate_amount} onChange={set('rate_amount')} disabled={rental?.odoo_line_id != null} />
                     </Field>
                     <Field label="Override per">
-                        <select className="select" value={form.rate_period} onChange={set('rate_period')} disabled={form.rate_amount === ''}>
+                        <select className="select" value={form.rate_period} onChange={set('rate_period')} disabled={form.rate_amount === '' || rental?.odoo_line_id != null}>
                             <option value="day">Day</option><option value="week">Week</option><option value="month">28-day month</option>
                         </select>
                     </Field>

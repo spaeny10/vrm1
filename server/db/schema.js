@@ -899,6 +899,25 @@ export async function applySchema(client) {
         await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_odoo ON contacts(odoo_partner_id) WHERE odoo_partner_id IS NOT NULL`);
         await client.query(`ALTER TABLE trailers ADD COLUMN IF NOT EXISTS odoo_vehicle_id INTEGER`);
         await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_trailers_odoo ON trailers(odoo_vehicle_id) WHERE odoo_vehicle_id IS NOT NULL`);
+        // Rentals priced from Odoo carry the subscription they came from and Odoo's billing
+        // cycle. odoo_trailer_links holds what a person decided for each trailer.
+        await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS rate_cycle TEXT`);
+        await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS odoo_order_id INTEGER`);
+        await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS odoo_line_id INTEGER`);
+        await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS odoo_order_name TEXT`);
+        await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS odoo_plan TEXT`);
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS odoo_trailer_links (
+        trailer_id INTEGER PRIMARY KEY REFERENCES trailers(id) ON DELETE CASCADE,
+        odoo_order_id INTEGER,
+        odoo_line_id INTEGER,
+        odoo_order_name TEXT,
+        status TEXT NOT NULL CHECK (status IN ('confirmed', 'no_subscription')),
+        confirmed_by TEXT,
+        confirmed_at BIGINT NOT NULL,
+        suggestion JSONB
+      )
+    `);
         console.log('  ✓ Odoo mirror tables ready');
 
         // Default retention: 90 days

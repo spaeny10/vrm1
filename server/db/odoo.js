@@ -153,6 +153,122 @@ export async function setSiteCompanyIfEmpty(siteId, companyId) {
     return r.rowCount > 0;
 }
 
+// ---------- subscriptions and rentals ----------
+export async function getOdooLinks() {
+    if (!pool) return [];
+    return (await pool.query('SELECT * FROM odoo_trailer_links')).rows;
+}
+
+const OPEN = `status NOT IN ('closed', 'cancelled')`;
+const today = () => new Date().toISOString().slice(0, 10);
+
+// Tie a trailer's rental to an Odoo subscription line, in one transaction.
+// The rental takes Odoo's customer, price and cycle. With no open rental, one is created
+// already billing. Returns { rental_id, created, before, after }.
+export async function applyOdooLink({ trailerId, sub, companyId, jobSiteId, actor, suggestion, backfillNote }) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const start = sub.start_date || today();
+        const found = await client.query(`SELECT * FROM rentals WHERE trailer_id = $1 AND ${OPEN} FOR UPDATE`, [trailerId]);
+        let rentalId, created = false, before = null, after;
+        if (found.rows.length === 0) {
+            const ins = await client.query(
+                `INSERT INTO rentals (trailer_id, job_site_id, company_id, po_number, reserved_at, delivered_at, billing_start,
+                                      rate_amount, rate_period, rate_cycle, commitment_term, status, notes,
+                                      odoo_order_id, odoo_line_id, odoo_order_name, odoo_plan)
+                 VALUES ($1, $2, $3, $4, $5, $5, $5, $6, 'month', $7, 'monthly', 'billing', $8, $9, $10, $11, $12) RETURNING *`,
+                [trailerId, jobSiteId, companyId, sub.ref, start, sub.rate, sub.cycle, `Created from Odoo subscription ${sub.name}`, sub.order_id, sub.line_id, sub.name, sub.plan]
+            );
+            rentalId = ins.rows[0].id;
+            created = true;
+            await client.query(
+                `INSERT INTO rental_events (rental_id, event_type, event_date, actor, notes) VALUES ($1, 'start_billing', $2, $3, $4)`,
+                [rentalId, start, actor, `Odoo subscription ${sub.name}`]
+            );
+            await client.query(`UPDATE trailers SET status = 'on_rent', updated_at = $2 WHERE id = $1 AND status NOT IN ('retired', 'maintenance')`, [trailerId, Date.now()]);
+            after = { company_id: companyId, rate_amount: sub.rate, rate_cycle: sub.cycle, billing_start: start, po_number: sub.ref };
+        } else {
+            const r = found.rows[0];
+            rentalId = r.id;
+            before = { company_id: r.company_id, rate_amount: r.rate_amount, rate_period: r.rate_period, rate_cycle: r.rate_cycle, billing_start: r.billing_start, po_number: r.po_number, odoo_line_id: r.odoo_line_id };
+            // Odoo's start date replaces a start date OMNI only guessed (the backfill) or never had,
+            // and only once the rental is actually billing
+            const billing = ['billing', 'called_off', 'awaiting_pickup'].includes(r.status);
+            const guessed = String(r.notes || '').includes(backfillNote) && !r.odoo_line_id;
+            const billingStart = billing && sub.start_date && (guessed || !r.billing_start) ? sub.start_date : r.billing_start;
+            const po = r.po_number && String(r.po_number).trim() ? r.po_number : sub.ref;
+            await client.query(
+                `UPDATE rentals SET company_id = $2, rate_amount = $3, rate_cycle = $4, billing_start = $5, po_number = $6,
+                        odoo_order_id = $7, odoo_line_id = $8, odoo_order_name = $9, odoo_plan = $10, updated_at = $11 WHERE id = $1`,
+                [rentalId, companyId, sub.rate, sub.cycle, billingStart, po, sub.order_id, sub.line_id, sub.name, sub.plan, Date.now()]
+            );
+            after = { company_id: companyId, rate_amount: sub.rate, rate_cycle: sub.cycle, billing_start: billingStart, po_number: po };
+        }
+        await client.query(
+            `INSERT INTO odoo_trailer_links (trailer_id, odoo_order_id, odoo_line_id, odoo_order_name, status, confirmed_by, confirmed_at, suggestion)
+             VALUES ($1, $2, $3, $4, 'confirmed', $5, $6, $7)
+             ON CONFLICT (trailer_id) DO UPDATE SET odoo_order_id = $2, odoo_line_id = $3, odoo_order_name = $4, status = 'confirmed',
+                    confirmed_by = $5, confirmed_at = $6, suggestion = $7`,
+            [trailerId, sub.order_id, sub.line_id, sub.name, actor, Date.now(), suggestion ? JSON.stringify(suggestion) : null]
+        );
+        await client.query('COMMIT');
+        return { rental_id: rentalId, created, before, after };
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+}
+
+// A person says this leased trailer has no subscription: stop suggesting one
+export async function setOdooNoSubscription(trailerId, actor) {
+    await pool.query(
+        `INSERT INTO odoo_trailer_links (trailer_id, status, confirmed_by, confirmed_at) VALUES ($1, 'no_subscription', $2, $3)
+         ON CONFLICT (trailer_id) DO UPDATE SET status = 'no_subscription', odoo_order_id = NULL, odoo_line_id = NULL, odoo_order_name = NULL,
+                confirmed_by = $2, confirmed_at = $3, suggestion = NULL
+          WHERE odoo_trailer_links.status <> 'confirmed'`,
+        [trailerId, actor, Date.now()]
+    );
+}
+
+// Take a link off. The open rental keeps its customer and dates but goes back to OMNI's own pricing.
+export async function removeOdooLink(trailerId) {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const r = (await client.query(`SELECT id, rate_amount, rate_cycle, odoo_order_name, odoo_line_id FROM rentals WHERE trailer_id = $1 AND ${OPEN} AND odoo_line_id IS NOT NULL FOR UPDATE`, [trailerId])).rows[0];
+        if (r) {
+            await client.query(
+                `UPDATE rentals SET rate_amount = NULL, rate_cycle = NULL, odoo_order_id = NULL, odoo_line_id = NULL, odoo_order_name = NULL, odoo_plan = NULL, updated_at = $2 WHERE id = $1`,
+                [r.id, Date.now()]
+            );
+        }
+        const del = await client.query('DELETE FROM odoo_trailer_links WHERE trailer_id = $1 RETURNING status', [trailerId]);
+        await client.query('COMMIT');
+        if (!r && del.rowCount === 0) return null;
+        return { rental_id: r?.id ?? null, rate_amount: r?.rate_amount ?? null, rate_cycle: r?.rate_cycle ?? null, odoo_order_name: r?.odoo_order_name ?? null };
+    } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+    } finally {
+        client.release();
+    }
+}
+
+// Odoo changed the price or plan of a confirmed link: put the new terms on the rental
+export async function updateOdooRentalPrice(trailerId, sub) {
+    const r = await pool.query(
+        `UPDATE rentals r SET rate_amount = $3, rate_cycle = $4, odoo_plan = $5, updated_at = $6
+           FROM (SELECT id, rate_amount, rate_cycle FROM rentals WHERE trailer_id = $1 AND ${OPEN} AND odoo_line_id = $2) old
+          WHERE r.id = old.id RETURNING r.id AS rental_id, old.rate_amount, old.rate_cycle`,
+        [trailerId, sub.line_id, sub.rate, sub.cycle, sub.plan, Date.now()]
+    );
+    const row = r.rows[0];
+    return row ? { rental_id: row.rental_id, before: { rate_amount: row.rate_amount, rate_cycle: row.rate_cycle } } : null;
+}
+
 export async function startOdooRun(trigger, now = Date.now()) {
     if (!pool) return null;
     const r = await pool.query(

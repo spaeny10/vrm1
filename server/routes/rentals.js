@@ -111,6 +111,8 @@ app.put('/api/rentals/:id', requireRole('admin', 'technician'), async (req, res)
     try {
         // Status changes must go through the lifecycle event endpoint
         const { status, ...updates } = req.body;
+        const current = await getRental(parseInt(req.params.id));
+        if (current?.odoo_line_id != null) { delete updates.rate_amount; delete updates.rate_period; delete updates.company_id; }
         const updated = await updateRental(parseInt(req.params.id), updates);
         if (!updated) return res.status(404).json({ success: false, error: 'Rental not found' });
         const actor = req.user ? req.user.display_name : 'system';
@@ -207,7 +209,7 @@ app.get('/api/billing/summary', async (req, res) => {
         let accruedMtd = 0, accruedTotal = 0, missingRates = 0;
         for (const r of billing) {
             const priced = priceRental(r, ctx);
-            const mtd = priced.pricing_source === 'manual' ? computeAccruedThisMonth(r) : computeMtdEngine(r, ctx);
+            const mtd = priced.pricing_source === 'manual' ? computeAccruedThisMonth(r) : computeMtdEngine(r, ctx);   // 'odoo' and 'fixed' prices use the engine too
             if (priced.accrued_amount === null) missingRates++;
             accruedMtd += mtd || 0;
             accruedTotal += priced.total_due || 0;

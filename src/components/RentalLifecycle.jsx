@@ -73,6 +73,9 @@ export function pricingLabel(r) {
     if (!r?.effective_rate) return null
     const cycle = CYCLE_LABELS[r.billing_cycle] || r.billing_cycle
     if (r.pricing_source === 'manual') return `${fmtMoney(r.effective_rate)} / ${cycle} (manual)`
+    // Odoo's price is used as it stands: no OMNI rate card or volume discount on top
+    if (r.pricing_source === 'odoo') return `${fmtMoney(r.effective_rate)} / ${cycle} · Odoo ${r.odoo_order_name || ''}`.trim()
+    if (r.pricing_source === 'fixed') return `${fmtMoney(r.effective_rate)} / ${cycle} (fixed)`
     const tier = r.volume_tier && r.volume_tier.discount_pct > 0 ? ` · ${r.volume_tier.name} −${r.volume_tier.discount_pct}%` : ''
     return `${fmtMoney(r.effective_rate)} / ${cycle} · ${TERM_LABELS[r.commitment_term] || r.commitment_term}${tier}`
 }

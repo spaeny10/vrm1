@@ -20,7 +20,8 @@ import { buildCustomerPlan, applyCustomerPlan, needsReview } from './odooApply.j
 const VEHICLE_FIELDS = ['name', 'license_plate', 'vin_sn', 'driver_id', 'model_id', 'state_id', 'location', 'active', 'write_date'];
 const ORDER_FIELDS = ['name', 'partner_id', 'partner_shipping_id', 'plan_id', 'subscription_state', 'start_date', 'next_invoice_date', 'end_date', 'client_order_ref', 'write_date'];
 const LINE_FIELDS = ['order_id', 'product_id', 'name', 'product_uom_qty', 'price_unit', 'discount', 'write_date'];
-const PARTNER_FIELDS = ['name', 'is_company', 'parent_id', 'commercial_partner_id', 'email', 'phone', 'street', 'city', 'state_id', 'zip', 'function', 'write_date'];
+const PLAN_FIELDS = ['name', 'billing_period_value', 'billing_period_unit', 'write_date'];
+const PARTNER_FIELDS = ['name', 'is_company', 'type', 'parent_id', 'commercial_partner_id', 'email', 'phone', 'street', 'city', 'state_id', 'zip', 'function', 'write_date'];
 const TICKET_FIELDS = ['name', 'team_id', 'stage_id', 'user_id', 'partner_id', 'partner_name', 'partner_email', 'partner_phone', 'priority', 'description', 'create_date', 'create_uid', 'close_date', 'x_triage_incident_key', 'write_date'];
 const MESSAGE_FIELDS = ['res_id', 'date', 'author_id', 'email_from', 'message_type', 'subtype_id', 'is_internal', 'body', 'attachment_ids', 'write_date'];
 const USER_FIELDS = ['name', 'login', 'email', 'write_date'];
@@ -97,6 +98,11 @@ export async function runOdooSync({ trigger = 'schedule' } = {}) {
             const rows = await readByIds('sale.order', lines.map(l => m2oId(l.order_id)), ORDER_FIELDS);
             counts.subscriptions = await store('sale.order', rows);
             return rows;
+        });
+
+        if (orders) await step('plans', async () => {
+            const rows = await readByIds('sale.subscription.plan', orders.map(o => m2oId(o.plan_id)), PLAN_FIELDS);
+            await store('sale.subscription.plan', rows, { markMissing: false });
         });
 
         if (vehicles || orders) await step('customers', async () => {

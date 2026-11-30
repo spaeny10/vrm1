@@ -4,15 +4,16 @@
 // Phase 1 is read-only on both sides: it shows where Odoo and
 // OMNI disagree and changes neither.
 // ============================================================
-import { ODOO_ENABLED, ODOO_URL, ODOO_SYNC_MINUTES, ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT, ODOO_IMPORT_TICKETS } from '../config.js';
+import { ODOO_ENABLED, ODOO_URL, ODOO_SYNC_MINUTES, ODOO_TRAILER_MODEL, ODOO_IMPORT_TICKETS } from '../config.js';
 import { getOdooRecords, getOdooRecordCounts, getOdooRuns, getSetting, setSetting, getExternalTickets, insertAuditLog, getJobSites } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { buildTrailerBoard } from '../services/board.js';
 import { compareFleet, DIFF_TYPES } from '../services/odooCompare.js';
-import { isRentalLine, m2oId, m2oName, plateToUnit, odooStateInfo, isTrailerVehicle } from '../services/odooMap.js';
+import { m2oId, m2oName, plateToUnit, odooStateInfo, isTrailerVehicle } from '../services/odooMap.js';
 import { normalizeUnitName } from '../lib/util.js';
 import { runOdooSync, odooSyncRunning, TICKET_IMPORT_SETTING, CUSTOMER_SYNC_SETTING } from '../services/odooSync.js';
 import { buildCustomerPlan, applyCustomerPlan } from '../services/odooApply.js';
+import { buildLinkReview, confirmLinks, markNoSubscription, unlinkTrailer, acceptPrice, subscriptionTotals } from '../services/odooLinks.js';
 import { importOdooTickets } from '../services/odooImport.js';
 import { ODOO_SOURCE } from '../services/odooTickets.js';
 
@@ -52,32 +53,20 @@ app.get('/api/odoo/status', async (req, res) => {
 app.get('/api/odoo/fleet-diff', async (req, res) => {
     try {
         if (!ODOO_ENABLED) return res.json({ enabled: false });
-        const [rows, vehicles, partners, lines, orders, sites] = await Promise.all([
+        const [rows, vehicles, partners, sites, subscriptions] = await Promise.all([
             buildTrailerBoard(),
             getOdooRecords('fleet.vehicle'),
             getOdooRecords('res.partner'),
-            getOdooRecords('sale.order.line'),
-            getOdooRecords('sale.order'),
             getJobSites(),
+            subscriptionTotals(),
         ]);
         const result = compareFleet({ rows, vehicles, partners, sites, modelName: ODOO_TRAILER_MODEL });
-        const rentalLines = lines.filter(l => isRentalLine(l, ODOO_RENTAL_PRODUCT));
-        const customers = new Set();
-        const partnerById = new Map(partners.map(p => [p.id, p]));
-        for (const o of orders) {
-            const p = partnerById.get(m2oId(o.partner_id));
-            customers.add(m2oId(p?.commercial_partner_id) ?? m2oId(o.partner_id));
-        }
         res.json({
             enabled: true,
             synced: vehicles.length > 0,
             types: DIFF_TYPES,
             ...result,
-            subscriptions: {
-                count: orders.length,
-                trailers_covered: rentalLines.reduce((s, l) => s + (Number(l.product_uom_qty) || 0), 0),
-                customers: customers.size,
-            },
+            subscriptions,
             omni: {
                 on_rent: rows.filter(r => r.rental).length,
                 with_customer: rows.filter(r => r.customer).length,
@@ -123,6 +112,58 @@ app.post('/api/odoo/customers-apply', requireRole('admin', 'technician'), async 
         res.json({ following: true, result });
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+// ---------- subscriptions and rentals (Billing) ----------
+// The review: per customer, its live rental subscriptions and leased trailers, each trailer
+// with its confirmed link or a suggestion, and what its rental is priced at today.
+app.get('/api/odoo/links', async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.json({ enabled: false });
+        res.json({ enabled: true, ...(await buildLinkReview()) });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+const actorOf = (req) => req.user?.display_name || req.user?.username || 'someone';
+
+app.post('/api/odoo/links/confirm', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.status(400).json({ error: 'Odoo is not set up' });
+        const items = Array.isArray(req.body?.items) ? req.body.items.slice(0, 500) : [];
+        if (!items.length) return res.status(400).json({ error: 'Nothing to confirm' });
+        res.json(await confirmLinks(items, actorOf(req)));
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/odoo/links/none', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        await markNoSubscription(req.body?.trailer_id, actorOf(req));
+        res.json({ ok: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/odoo/links/unlink', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        const before = await unlinkTrailer(req.body?.trailer_id, actorOf(req));
+        if (!before) return res.status(404).json({ error: 'That trailer has no link' });
+        res.json({ ok: true, before });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/odoo/links/accept-price', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        res.json({ ok: true, ...(await acceptPrice(req.body?.trailer_id, actorOf(req))) });
+    } catch (err) {
+        res.status(400).json({ error: err.message });
     }
 });
 

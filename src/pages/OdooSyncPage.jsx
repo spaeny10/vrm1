@@ -6,6 +6,8 @@ import { useAuth } from '../components/AuthProvider'
 import { useToast } from '../components/ToastProvider'
 import { Page, Card, Stats, Stat, Chips, Seg, Badge, Empty, AllClear, Loading, Icon, KV } from '../ui'
 import CustomersPanel from '../components/odoo/CustomersPanel'
+import LinksPanel from '../components/odoo/LinksPanel'
+import { useWorkspace } from '../components/WorkspaceProvider'
 import { fmtAgo, fmtDateTime, plural } from '../ui/format'
 
 // Odoo is the source for customers, subscriptions and fleet status.
@@ -37,14 +39,17 @@ const RUN = { ok: ['ok', 'Complete'], partial: ['warn', 'Partly failed'], failed
 export default function OdooSyncPage() {
     const { user } = useAuth()
     const toast = useToast()
+    const { workspace } = useWorkspace()
+    const showMoney = workspace !== 'tech'
     const canSync = user?.role === 'admin' || user?.role === 'technician'
     const [filter, setFilter] = useState('all')
     const [syncing, setSyncing] = useState(false)
     const [switching, setSwitching] = useState(false)
     // ?view=customers opens straight on the customers view, so other pages can link to it
     const [params, setParams] = useSearchParams()
-    const view = params.get('view') === 'customers' ? 'customers' : 'fleet'
-    const setView = (v) => setParams(v === 'customers' ? { view: v } : {}, { replace: true })
+    const wanted = params.get('view')
+    const view = wanted === 'customers' ? 'customers' : wanted === 'prices' && showMoney ? 'prices' : 'fleet'
+    const setView = (v) => setParams(v === 'fleet' ? {} : { view: v }, { replace: true })
 
     const statusFn = useCallback(() => apiGet('/odoo/status'), [])
     const diffFn = useCallback(() => apiGet('/odoo/fleet-diff'), [])
@@ -52,12 +57,15 @@ export default function OdooSyncPage() {
     const { data: diff, refetch: refetchDiff } = useApiPolling(diffFn, 120000)
     const planFn = useCallback(() => apiGet('/odoo/customers-plan'), [])
     const { data: plan, refetch: refetchPlan } = useApiPolling(planFn, 120000)
+    const linksFn = useCallback(() => (showMoney ? apiGet('/odoo/links') : Promise.resolve(null)), [showMoney])
+    const { data: links, refetch: refetchLinks } = useApiPolling(linksFn, 120000)
+    const linksTodo = links?.summary ? links.summary.trailers - links.summary.confirmed - links.summary.no_subscription + (links.problems?.length || 0) : 0
 
     const syncNow = async () => {
         setSyncing(true)
         try {
             const { run } = await apiPost('/odoo/sync')
-            await Promise.all([refetchStatus(), refetchDiff(), refetchPlan()])
+            await Promise.all([refetchStatus(), refetchDiff(), refetchPlan(), refetchLinks()])
             if (run.status === 'ok') toast.success('Synced with Odoo')
             else toast.error(run.errors?.[0]?.message || 'The sync did not finish cleanly')
         } catch (err) { toast.error(err.message) } finally { setSyncing(false) }
@@ -140,8 +148,10 @@ export default function OdooSyncPage() {
                             <div><Seg value={view} onChange={setView} options={[
                                 { key: 'fleet', label: `Fleet differences${s.total ? ` (${s.total})` : ''}` },
                                 { key: 'customers', label: `Customers and sites${plan?.pending?.total ? ` (${plan.pending.total})` : ''}` },
+                                ...(showMoney ? [{ key: 'prices', label: `Subscriptions and prices${linksTodo ? ` (${linksTodo})` : ''}` }] : []),
                             ]} /></div>
                             {view === 'customers' && <CustomersPanel plan={plan?.enabled ? plan : null} canApply={canSync} onChanged={() => Promise.all([refetchPlan(), refetchDiff(), refetchStatus()])} />}
+                            {view === 'prices' && <LinksPanel review={links?.enabled ? links : null} canApply={canSync} onChanged={() => Promise.all([refetchLinks(), refetchDiff(), refetchPlan()])} />}
                             {view === 'fleet' && <div>
                                 <div className="toolbar"><Chips value={filter} onChange={setFilter} options={chipOptions} /></div>
                                 <Card flush>

@@ -24,6 +24,11 @@ const STATES = {
 }
 const MODEL = [3, 'BigView/BV1305']
 const PLANS = { monthly: [1, 'Monthly Service'], d28: [2, '28 Day service'], yearly: [5, 'Yearly Service'] }
+const PLAN_RECORDS = [
+    { id: 1, name: 'Monthly Service', billing_period_value: 1, billing_period_unit: 'month', write_date: STAMP },
+    { id: 2, name: '28 Day service', billing_period_value: 4, billing_period_unit: 'week', write_date: STAMP },
+    { id: 5, name: 'Yearly Service', billing_period_value: 1, billing_period_unit: 'year', write_date: STAMP },
+]
 const RENTAL = [70, 'BV+ TR1305 Rental ']
 const MONITORING = [71, 'BV+ Video Monitoring']
 const ALARM = [72, 'MO PBC Cellular Alarm Monitoring / Mobile App']
@@ -38,8 +43,8 @@ COMPANIES.forEach((c, i) => {
     contactId[c.key] = 600 + i
     // Odoo spells some names differently from OMNI
     const name = c.key === 'acme' ? 'ACME CONSTRUCTION, INC.' : c.key === 'skyline' ? 'Skyline Builders LLC' : c.name
-    partners.push({ id: 500 + i, name, is_company: true, parent_id: false, commercial_partner_id: [500 + i, name], email: false, phone: false, street: '100 Main St', city: c.city, state_id: [1, c.state], zip: '00000', function: false, write_date: STAMP })
-    partners.push({ id: 600 + i, name: c.contact.name, is_company: false, parent_id: [500 + i, name], commercial_partner_id: [500 + i, name], email: c.contact.email, phone: c.contact.phone, street: false, city: c.city, state_id: [1, c.state], zip: false, function: c.contact.title, write_date: STAMP })
+    partners.push({ id: 500 + i, name, is_company: true, type: 'contact', parent_id: false, commercial_partner_id: [500 + i, name], email: false, phone: false, street: '100 Main St', city: c.city, state_id: [1, c.state], zip: '00000', function: false, write_date: STAMP })
+    partners.push({ id: 600 + i, name: c.contact.name, is_company: false, type: 'contact', parent_id: [500 + i, name], commercial_partner_id: [500 + i, name], email: c.contact.email, phone: c.contact.phone, street: false, city: c.city, state_id: [1, c.state], zip: false, function: c.contact.title, write_date: STAMP })
 })
 // A customer of the other business line; must never show up in OMNI
 partners.push({ id: 590, name: 'Hope Church', is_company: true, parent_id: false, commercial_partner_id: [590, 'Hope Church'], email: 'office@hopechurch.example', phone: false, street: false, city: 'Wichita', state_id: [1, 'KS'], zip: false, function: false, write_date: STAMP })
@@ -114,11 +119,11 @@ function subscription({ owner, site, plan, qty, discount = 0, ref, price = 1975,
     })
 }
 const billingAt = (site) => TRAILERS.filter(t => t.site === site && ['billing', 'called_off', 'delivered'].includes(t.rental) && !t.duplicate).length
-subscription({ owner: 'acme', site: 'dallas', plan: PLANS.yearly, qty: billingAt('dallas'), discount: 10, price: 23700 })
+subscription({ owner: 'acme', site: 'dallas', plan: PLANS.yearly, qty: billingAt('dallas') * 12, discount: 10 })   // yearly: 12 per trailer
 subscription({ owner: 'acme', site: 'fortworth', plan: PLANS.d28, qty: billingAt('fortworth'), discount: 15 })   // second job for the same customer
 subscription({ owner: 'skyline', site: 'dtc', plan: PLANS.monthly, qty: billingAt('dtc'), person: true })
 subscription({ owner: 'skyline', site: 'aurora', plan: PLANS.d28, qty: billingAt('aurora'), discount: 25, ref: 'PO 4471 - Aurora Logistics' })
-subscription({ owner: 'summit', site: 'permian', plan: PLANS.yearly, qty: billingAt('permian') + 1, discount: 50, price: 23700 })  // pays for one more than OMNI knows
+subscription({ owner: 'summit', site: 'permian', plan: PLANS.monthly, qty: billingAt('permian') + 1, discount: 50 })  // pays for one more than OMNI knows
 subscription({ owner: 'heartland', site: 'okc', plan: PLANS.monthly, qty: billingAt('okc') })
 subscription({ owner: 'desert', site: 'phoenix', plan: PLANS.monthly, qty: billingAt('phoenix'), discount: 36.709 })
 subscription({ owner: 'desert', site: 'phoenix', plan: PLANS.monthly, qty: 2, state: '6_churn', ref: 'Phoenix phase 1 (ended)' })  // ended: not live
@@ -198,6 +203,7 @@ export const ODOO_DATA = {
     'res.partner': partners,
     'sale.order': orders,
     'sale.order.line': lines,
+    'sale.subscription.plan': PLAN_RECORDS,
     'helpdesk.ticket': helpTickets,
     'helpdesk.stage': STAGES,
     'mail.message': mailMessages,
