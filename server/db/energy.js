@@ -22,6 +22,8 @@ export async function upsertDailyEnergy(siteId, date, siteName, yieldWh, consume
 // Recount each day's solar from the stored readings: the increases in each trailer's own counter,
 // added up per (UTC) day. Same rule as yieldIncrement in services/energy.js. Only days with enough
 // readings to trust are rewritten (today always is: it is still being counted). Returns the rows it changed.
+// A day on which the counter never moved at all is a silent Cerbo whose last readings were still being
+// stored: that says nothing about the sun, so the day keeps the figure it had (the frozen counter).
 export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings = 100, now = Date.now() } = {}) {
     if (!pool) return [];
     const firstDay = new Date(now - days * 86400000).toISOString().slice(0, 10);
@@ -35,7 +37,7 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
               WHERE timestamp >= $1 AND solar_yield_today IS NOT NULL
              WINDOW w AS (PARTITION BY site_id ORDER BY timestamp)
          ), inc AS (
-             SELECT site_id, ts, GREATEST((ts - pts) / 3600000.0, 0.1) AS hours,
+             SELECT site_id, ts, yt, GREATEST((ts - pts) / 3600000.0, 0.1) AS hours,
                     CASE WHEN pyt IS NULL OR ts - pts > 26 * 3600000 THEN 0
                          WHEN yt >= pyt THEN yt - pyt
                          WHEN yy IS NOT NULL AND pyy IS NOT NULL AND yy <> pyy THEN yt + GREATEST(0, yy - pyt)
@@ -44,15 +46,16 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
                FROM s
          ), day AS (
              SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date,
-                    ROUND((SUM(LEAST(kwh, $2 * hours)) * 1000)::numeric, 1) AS wh, COUNT(*) AS readings
+                    ROUND((SUM(LEAST(kwh, $2 * hours)) * 1000)::numeric, 1) AS wh, COUNT(*) AS readings,
+                    (MIN(yt) = MAX(yt) AND MAX(yt) > 0) AS frozen, ROUND((MAX(yt) * 1000)::numeric, 1) AS frozen_wh
                FROM inc GROUP BY 1, 2
          )
          UPDATE daily_energy_summary e
-            SET yield_wh = day.wh, updated_at = $5
+            SET yield_wh = CASE WHEN day.frozen THEN day.frozen_wh ELSE day.wh END, updated_at = $5
            FROM day
           WHERE e.site_id = day.site_id AND e.date = day.date
             AND day.date >= $3::date AND (day.readings >= $4 OR day.date = (to_timestamp($5 / 1000.0) AT TIME ZONE 'UTC')::date)
-            AND e.yield_wh IS DISTINCT FROM day.wh
+            AND e.yield_wh IS DISTINCT FROM (CASE WHEN day.frozen THEN day.frozen_wh ELSE day.wh END)
         RETURNING e.site_id, e.date, e.yield_wh`,
         [since, capKw, firstDay, minReadings, now]
     );
