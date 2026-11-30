@@ -632,6 +632,7 @@ function NotificationsTab() {
             toast.error(err.message)
         }
         setSending(null)
+        fetchEmailConfigStatus().then(setStatus).catch(() => { })      // a test says more about the key than anything else
     }
 
     const cfg = status?.config || {}
@@ -643,11 +644,17 @@ function NotificationsTab() {
                 <Card title="Email delivery">
                     {statusError ? <div className="callout crit">{statusError}</div> : !status ? <Loading /> : (
                         <div style={{ display: 'grid', gap: 14 }}>
-                            <div>{configured ? <Badge tone="ok" dot>Email is set up</Badge> : <Badge tone="warn" dot>Email is not set up</Badge>}</div>
+                            <div>{!configured ? <Badge tone="warn" dot>Email is not set up</Badge>
+                                : status.working === false ? <Badge tone="crit" dot>Email is not working</Badge>
+                                    : status.working === true ? <Badge tone="ok" dot>Email is working</Badge>
+                                        : <Badge tone="ok" dot>Email is set up</Badge>}</div>
+                            {configured && status.working === false && (
+                                <div className="callout crit"><Icon name="alert" size={18} /><div><b>No email is going out.</b> {status.problem} Alerts, the morning digest and help desk emails all use this key.</div></div>
+                            )}
                             <KV items={[
                                 ['Sends from', cfg.fromEmail],
                                 ['Alert recipients', cfg.recipientCount ? (cfg.recipients || []).join(', ') : <span className="faint">None</span>],
-                                ['SendGrid key', cfg.hasApiKey ? 'Present' : <span className="faint">Missing</span>],
+                                ['SendGrid key', !cfg.hasApiKey ? <span className="faint">Missing</span> : status.working === false ? 'Present, but rejected' : status.working === true ? 'Accepted by SendGrid' : 'Present'],
                             ]} />
                             {!configured && (
                                 <p className="faint" style={{ fontSize: 12.5 }}>

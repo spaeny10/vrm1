@@ -40,6 +40,36 @@ export function isEmailConfigured() {
     return Boolean(SENDGRID_API_KEY);
 }
 
+// Why SendGrid refused, in words a person can act on. SendGrid's own message is "Unauthorized" or "Forbidden".
+export function explainEmailError(err) {
+    const code = err?.code ?? err?.response?.statusCode ?? err?.status;
+    const detail = err?.response?.body?.errors?.[0]?.message || err?.message || 'unknown error';
+    if (code === 401) return 'SendGrid rejected the API key. It has been revoked, deleted or mistyped. Create a new key with Mail Send permission in SendGrid and put it in SENDGRID_API_KEY in Railway.';
+    if (code === 403) return `SendGrid refused to send: ${detail}. This usually means the key has no Mail Send permission, or ${FROM_EMAIL} is not a verified sender in SendGrid.`;
+    if (code === 429) return 'SendGrid is limiting how much this account can send right now. Try again later.';
+    return `SendGrid could not send: ${detail}`;
+}
+
+// Does SendGrid accept the key, and may it send mail? Asked of SendGrid itself (no email is sent),
+// and remembered for a few minutes. Returns { ok: true } | { ok: false, problem } | { ok: null } when it can't be checked.
+let keyCheck = null;   // { at, result }
+export async function checkEmailKey({ maxAgeMs = 5 * 60 * 1000 } = {}) {
+    if (!SENDGRID_API_KEY) return { ok: false, problem: 'No SendGrid key is set (SENDGRID_API_KEY).' };
+    if (keyCheck && Date.now() - keyCheck.at < maxAgeMs) return keyCheck.result;
+    let result;
+    try {
+        const res = await fetch('https://api.sendgrid.com/v3/scopes', { headers: { Authorization: `Bearer ${SENDGRID_API_KEY}` }, signal: AbortSignal.timeout(8000) });
+        if (res.status === 401) result = { ok: false, problem: explainEmailError({ code: 401 }) };
+        else if (res.ok) {
+            const scopes = (await res.json().catch(() => ({}))).scopes || [];
+            result = scopes.includes('mail.send') ? { ok: true } : { ok: false, problem: 'The SendGrid key is valid but has no Mail Send permission. Create a key that has it and put it in SENDGRID_API_KEY in Railway.' };
+        } else result = { ok: null };          // SendGrid is having trouble, or this key may not read its own scopes: not proof of a bad key
+    } catch { result = { ok: null }; }
+    keyCheck = { at: Date.now(), result };
+    return result;
+}
+export const forgetEmailKeyCheck = () => { keyCheck = null; };
+
 // ---------------------------------------------------------------------------
 // Shared HTML helpers
 // ---------------------------------------------------------------------------

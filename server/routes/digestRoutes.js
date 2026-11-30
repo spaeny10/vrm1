@@ -1,4 +1,4 @@
-import { isEmailConfigured, sendAlertEmail, sendDigestEmail, sendGeofenceEmail } from '../email.js';
+import { isEmailConfigured, sendAlertEmail, sendDigestEmail, sendGeofenceEmail, checkEmailKey, explainEmailError, forgetEmailKeyCheck } from '../email.js';
 import { requireRole } from '../middleware/auth.js';
 import { buildDigestData } from '../services/digest.js';
 
@@ -15,8 +15,10 @@ app.get('/api/reports/digest-preview', requireRole('admin'), async (req, res) =>
 });
 
 // Check SendGrid configuration status
-app.get('/api/email-config-status', requireRole('admin'), (req, res) => {
+app.get('/api/email-config-status', requireRole('admin'), async (req, res) => {
     const configured = isEmailConfigured();
+    // Present is not the same as working: ask SendGrid whether it accepts the key
+    const key = configured ? await checkEmailKey() : { ok: false, problem: null };
     const recipients = (process.env.ALERT_EMAIL_RECIPIENTS || '').split(',').map(e => e.trim()).filter(Boolean);
     const fromEmail = process.env.ALERT_FROM_EMAIL || 'noreply@bigview.ai';
     const hasApiKey = Boolean(process.env.SENDGRID_API_KEY);
@@ -25,6 +27,8 @@ app.get('/api/email-config-status', requireRole('admin'), (req, res) => {
     res.json({
         success: true,
         configured,
+        working: key.ok,
+        problem: key.problem || null,
         config: {
             hasApiKey,
             apiKeyPrefix,
@@ -82,14 +86,16 @@ app.post('/api/test-email', requireRole('admin'), async (req, res) => {
             return res.status(400).json({ success: false, error: 'Invalid type. Use: alert, digest, or geofence' });
         }
 
+        forgetEmailKeyCheck();
         res.json({
             success: true,
             message: `Test ${type} email sent successfully`,
             recipients: (process.env.ALERT_EMAIL_RECIPIENTS || '').split(',').map(e => e.trim()).filter(Boolean)
         });
     } catch (err) {
-        console.error('Test email error:', err);
-        res.status(500).json({ success: false, error: err.message });
+        console.error('Test email error:', err.message, JSON.stringify(err?.response?.body || {}));
+        forgetEmailKeyCheck();
+        res.status(500).json({ success: false, error: explainEmailError(err) });
     }
 });
 
