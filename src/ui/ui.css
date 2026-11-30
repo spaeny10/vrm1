@@ -379,6 +379,8 @@ a.list-row:hover, .list-row.clickable:hover { background: var(--surface-2); curs
 .rt-field { margin: 0 0 10px; }
 .rt-label { font-size: 11.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); margin-bottom: 2px; }
 .rt code { font-family: var(--mono); font-size: 12.5px; background: var(--surface-3); padding: 1px 5px; border-radius: 4px; }
+.rt-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+.rt-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .ref { color: var(--accent); font-weight: 550; }
 .ref:hover { text-decoration: underline; }
 

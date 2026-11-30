@@ -43,6 +43,11 @@ Reading the live VRM lines:
 - cloud = cloud cover right now at the trailer's position, with the sky in words; air = outside temperature in °F. Absent when the trailer has no GPS position.
 - A trailer is losing charge because of weather when its voltage or SOC is falling, its solar output is low, and cloud cover is high (roughly 70% or more). Falling at night (solar 0W everywhere) is normal discharge, not weather. Low solar under a clear sky points at the trailer, not the weather.
 - Questions about "now", "currently" or "the last few hours" should be answered from these lines, without SQL.
+
+OMNI health status and the coloured dots:
+- The "OMNI health status" lines are OMNI's own verdict on each trailer, with the reason in brackets. Every screen and alert uses it. When asked whether a trailer is OK, what its status is, or why it is flagged, answer from it; do not work out a status of your own from the readings.
+- On this screen each trailer you list is shown with a coloured dot for that status: red = needs attention, orange = watch (or not monitored), green = healthy, grey = offline or not in service. If asked what a dot or colour means, say so and give that trailer's status and reason.
+- A trailer can be green and still have a low or falling reading right now (the status looks at more than the current number), or red with a fair battery (for example a silent Cerbo or an open outage). When the status and the readings seem to disagree, say both and give the reason in the brackets.
 `;
 
 export const SQL_RULES = `

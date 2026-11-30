@@ -33,6 +33,13 @@ export default function RichText({ text, links = true, lead = false, onNavigate,
     const find = useFleetRefs(links)
     const blocks = parseBlocks(text)
     const show = (t) => pieces(t, find, onNavigate)
+    // Which health dots this text shows, so they can be explained underneath
+    const shown = new Set()
+    if (find) for (const b of blocks) if (b.type === 'list' && !b.ordered) for (const it of b.items) {
+        const refs = it.lead ? find(it.lead) : []
+        if (refs.length === 1 && refs[0].kind === 'trailer' && refs[0].health) shown.add(refs[0].health)
+    }
+    const legend = Object.keys(HEALTH).filter(h => shown.has(h))
     return (
         <div className={`rt ${className}`}>
             {blocks.map((b, i) => {
@@ -55,6 +62,12 @@ export default function RichText({ text, links = true, lead = false, onNavigate,
                 }
                 return <p key={i} className={`rt-p${lead && i === 0 ? ' lead' : ''}`}>{show(b.text)}</p>
             })}
+            {legend.length > 0 && (
+                <div className="rt-legend" aria-label="What the dots mean">
+                    {legend.map(h => <span key={h}><span className={`dot ${HEALTH[h].tone}`} />{HEALTH[h].label}</span>)}
+                    <span className="faint">OMNI’s status for each trailer</span>
+                </div>
+            )}
         </div>
     )
 }

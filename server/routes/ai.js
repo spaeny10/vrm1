@@ -5,6 +5,7 @@ import { hasVrmData, todayStr } from '../lib/util.js';
 import { aiLimiter, requireRole } from '../middleware/auth.js';
 import { computeAlerts } from '../services/alerts.js';
 import { computeTrailerIntelligence } from '../services/intelligence.js';
+import { buildTrailerBoard } from '../services/board.js';
 import { dailyEnergy, dbAvailable, dbPool, gpsCache, pepwaveCache, pgvectorAvailable, snapshotCache } from '../state.js';
 import { getCachedWeather } from '../services/weather.js';
 import { answerQuestion, trendAndSky, historyForModel, titleFor, CONTEXT_NOTES, SQL_RULES, ANSWER_RULES, RESPONSE_FORMAT, CONVERSATION_RULES } from '../services/askFleet.js';
@@ -234,9 +235,20 @@ async function askTheFleet(question, history = []) {
         } catch { /* answer without them */ }
     }
 
+    // OMNI's own verdict on each trailer: the status every screen, alert and coloured dot goes by
+    let healthContext = '';
+    try {
+        const board = await buildTrailerBoard();
+        const word = { good: 'healthy', watch: 'watch', attention: 'needs attention', offline: 'offline', unknown: 'not monitored', inactive: 'not in service' };
+        healthContext = `\n\nOMNI health status (${board.length} trailers):\n` + board.map(r =>
+            `${r.unit}: ${word[r.health] || r.health}${r.diagnosis ? ` (${r.diagnosis})` : ''} | ${r.in_service ? 'in service' : 'not in service'} | ${r.site?.name || 'no site'}${r.customer?.name ? ` | ${r.customer.name}` : ''}`
+        ).join('\n');
+    } catch { /* answer without it */ }
+
     const liveContext = `\nCurrent live data (${new Date().toISOString()}):\n` +
         `Pepwave devices (${deviceSummary.length} total):\n${deviceSummary.join('\n')}\n\n` +
         `VRM sites (${snapshotSummary.length} total):\n${snapshotSummary.join('\n')}` +
+        healthContext +
         requestContext +
         (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar, ${TRAILER_SPECS.battery.total_wh}Wh battery per trailer):\n${intelSummary.join('\n')}` : '') +
         maintContext;
