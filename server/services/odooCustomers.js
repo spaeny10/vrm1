@@ -105,11 +105,27 @@ export function pairTrailers({ rows = [], vehicles = [], modelName = 'BV1305' })
     return pairs;
 }
 
-// The company behind a vehicle's "driver" or an order's customer
-function customerOf(partnerRef, partnerById) {
-    const p = partnerById.get(m2oId(partnerRef));
-    const id = m2oId(p?.commercial_partner_id) ?? m2oId(partnerRef);
-    return id == null ? null : { id, name: m2oName(p?.commercial_partner_id) ?? m2oName(partnerRef) };
+// The company behind a vehicle's "driver" or an order's customer.
+// Odoo's own answer is the commercial partner. One repair on top: a stand-alone contact
+// typed as "Some Company, Inc., Jane Smith" belongs to that company when it exists.
+// Returns a function: partner reference -> { id, name, person: { id, name } | null } | null
+export function customerResolver(partners = []) {
+    const partnerById = new Map(partners.map(p => [p.id, p]));
+    const companyByName = new Map();
+    for (const p of partners) if (p.is_company && p.name) companyByName.set(normalizeCompanyName(p.name), p);
+    return (partnerRef) => {
+        const refId = m2oId(partnerRef);
+        if (refId == null) return null;
+        const p = partnerById.get(refId);
+        const id = m2oId(p?.commercial_partner_id) ?? refId;
+        const name = m2oName(p?.commercial_partner_id) ?? p?.name ?? m2oName(partnerRef);
+        if (p && !p.is_company && id === p.id && !m2oId(p.parent_id) && String(p.name || '').includes(', ')) {
+            const cut = p.name.lastIndexOf(', ');
+            const company = companyByName.get(normalizeCompanyName(p.name.slice(0, cut)));
+            if (company && company.id !== p.id) return { id: company.id, name: company.name, person: { id: p.id, name: p.name.slice(cut + 2).trim() } };
+        }
+        return { id, name, person: p && !p.is_company && id !== p.id ? { id: p.id, name: p.name } : null };
+    };
 }
 
 const clean = (v) => { const s = String(v ?? '').trim(); return s && s !== 'false' ? s : null; };
@@ -122,12 +138,14 @@ export function planCustomers({ partners = [], vehicles = [], orders = [], compa
     const partnerById = new Map(partners.map(p => [p.id, p]));
     const wanted = new Map();     // commercial partner id -> partner record
     const people = new Map();     // person partner id -> commercial partner id
+    const customerOf = customerResolver(partners);
+    const personName = new Map();   // person partner id -> name, when it differs from the record's
     const note = (ref) => {
-        const c = customerOf(ref, partnerById);
+        const c = customerOf(ref);
         if (!c || !partnerById.has(c.id)) return;
         wanted.set(c.id, partnerById.get(c.id));
-        const p = partnerById.get(m2oId(ref));
-        if (p && !p.is_company && p.id !== c.id && (clean(p.email) || clean(p.phone))) people.set(p.id, c.id);
+        const p = c.person && partnerById.get(c.person.id);
+        if (p && (clean(p.email) || clean(p.phone))) { people.set(p.id, c.id); personName.set(p.id, c.person.name); }
     };
     for (const v of vehicles) if (isTrailerVehicle(v, modelName) && odooStateInfo(m2oName(v.state_id)).expectsRental !== false) note(v.driver_id);
     for (const o of orders) note(o.partner_id);
@@ -172,7 +190,7 @@ export function planCustomers({ partners = [], vehicles = [], orders = [], compa
     const contactPlan = [];
     for (const [personId, companyPartnerId] of people) {
         const p = partnerById.get(personId);
-        const fields = { name: clean(p.name), title: clean(p.function), phone: clean(p.phone), email: clean(p.email)?.toLowerCase() || null };
+        const fields = { name: clean(personName.get(personId) ?? p.name), title: clean(p.function), phone: clean(p.phone), email: clean(p.email)?.toLowerCase() || null };
         if (!fields.name) continue;
         const companyId = companyIdByPartner.get(companyPartnerId) ?? null;
         let mine = contactByPartner.get(personId);
@@ -220,7 +238,7 @@ export function planTrailerLinks({ rows = [], vehicles = [], modelName = 'BV1305
 // it is on doesn't vote: one of the two systems has it in the wrong place.
 // sites: OMNI job sites [{ id, name, address, is_headquarters, company_id }]
 export function planSiteCustomers({ rows = [], vehicles = [], partners = [], sites = [], modelName = 'BV1305' }) {
-    const partnerById = new Map(partners.map(p => [p.id, p]));
+    const customerOf = customerResolver(partners);
     const siteById = new Map(sites.map(s => [s.id, s]));
     const votes = new Map();      // site id -> Map(partner id -> { name, units })
     const misplaced = [];
@@ -228,7 +246,7 @@ export function planSiteCustomers({ rows = [], vehicles = [], partners = [], sit
         const site = row.site ? siteById.get(row.site.id) : null;
         if (!site || site.is_headquarters) continue;
         if (odooStateInfo(m2oName(vehicle.state_id)).expectsRental === false) continue;
-        const customer = customerOf(vehicle.driver_id, partnerById);
+        const customer = customerOf(vehicle.driver_id);
         if (!customer) continue;
         if (locationCheck(vehicle.location, site) === 'differ') { misplaced.push({ unit: row.unit, site_id: site.id, site_name: site.name, odoo_location: vehicle.location, customer: customer.name }); continue; }
         if (!votes.has(site.id)) votes.set(site.id, new Map());

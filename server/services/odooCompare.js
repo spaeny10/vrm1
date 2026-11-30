@@ -8,8 +8,8 @@
 // ============================================================
 import { normalizeUnitName } from '../lib/util.js';
 import { isShopName } from './roster.js';
-import { m2oId, m2oName, plateToUnit, odooStateInfo, isTrailerVehicle, normalizeCompanyName } from './odooMap.js';
-import { locationCheck } from './odooCustomers.js';
+import { m2oName, plateToUnit, odooStateInfo, isTrailerVehicle, normalizeCompanyName } from './odooMap.js';
+import { locationCheck, customerResolver } from './odooCustomers.js';
 
 export { normalizeCompanyName };
 
@@ -31,11 +31,11 @@ const TYPE_ORDER = Object.keys(DIFF_TYPES);
 const WITH_CUSTOMER = new Set(['delivered', 'billing', 'called_off']);
 const cleanVin = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-function odooSide(v, partners) {
-    const driver = partners.get(m2oId(v.driver_id));
+function odooSide(v, customerOf) {
     // The "driver" may be a contact person; the customer is their company
-    const customerId = m2oId(driver?.commercial_partner_id) ?? m2oId(v.driver_id);
-    const customer = m2oName(driver?.commercial_partner_id) ?? m2oName(v.driver_id);
+    const c = customerOf(v.driver_id);
+    const customerId = c?.id ?? null;
+    const customer = c?.name ?? null;
     return {
         id: v.id, plate: v.license_plate || null, vin: v.vin_sn || null,
         state: odooStateInfo(m2oName(v.state_id)).label,
@@ -58,7 +58,7 @@ function omniSide(row) {
 // partners: Odoo res.partner records (for the vehicles' customers)
 // sites:    OMNI job sites (for their addresses), optional
 export function compareFleet({ rows = [], vehicles = [], partners = [], sites = [], modelName = 'BV1305' } = {}) {
-    const partnerById = new Map(partners.map(p => [p.id, p]));
+    const customerOf = customerResolver(partners);
     const siteById = new Map(sites.map(s => [s.id, s]));
     const diffs = [];
     const add = (type, unit, odoo, omni) => diffs.push({ type, unit, odoo: odoo || null, omni: omni || null });
@@ -70,7 +70,7 @@ export function compareFleet({ rows = [], vehicles = [], partners = [], sites = 
         const info = odooStateInfo(m2oName(v.state_id));
         byState.set(info.label, (byState.get(info.label) || 0) + 1);
         const unit = plateToUnit(v.license_plate);
-        if (!unit) { add('unparseable_plate', v.license_plate || v.name || `#${v.id}`, odooSide(v, partnerById)); continue; }
+        if (!unit) { add('unparseable_plate', v.license_plate || v.name || `#${v.id}`, odooSide(v, customerOf)); continue; }
         if (!byUnit.has(unit)) byUnit.set(unit, []);
         byUnit.get(unit).push(v);
     }
@@ -89,12 +89,12 @@ export function compareFleet({ rows = [], vehicles = [], partners = [], sites = 
         seenUnits.add(unit);
         if (list.length > 1) {
             // Can't tell which vehicle the OMNI trailer is: link neither
-            for (const v of list) add('duplicate_plate', unit, odooSide(v, partnerById), rowsByUnit.get(unit)?.[0] && omniSide(rowsByUnit.get(unit)[0]));
+            for (const v of list) add('duplicate_plate', unit, odooSide(v, customerOf), rowsByUnit.get(unit)?.[0] && omniSide(rowsByUnit.get(unit)[0]));
             continue;
         }
         const v = list[0];
         const info = odooStateInfo(m2oName(v.state_id));
-        const odoo = odooSide(v, partnerById);
+        const odoo = odooSide(v, customerOf);
         const mine = rowsByUnit.get(unit) || [];
         if (mine.length === 0) {
             // A trailer still on the build line, or sold, is not expected in OMNI

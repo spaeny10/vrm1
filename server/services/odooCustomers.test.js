@@ -36,6 +36,19 @@ test('the person Odoo names on a vehicle becomes a contact of their company', ()
     assert.deepEqual(p.contacts, [{ action: 'create', partner_id: 41, company_partner_id: 42, contact_id: null, fields: { name: 'Tyler Loftin', title: 'Security Manager', phone: '316-555-0100', email: 'tloftin@koch.example' } }]);
 });
 
+test('a stand-alone contact typed as "Company, Person" is filed under that company', () => {
+    const bill = { id: 3991, name: 'CROSSLAND CONSTRUCTION COMPANY, INC., Bill Misenhimer', is_company: false, parent_id: false, commercial_partner_id: [3991, 'CROSSLAND CONSTRUCTION COMPANY, INC., Bill Misenhimer'], email: 'bill@crossland.example', phone: false };
+    const vehicles = [vehicle('25-539', { driver_id: [3991, bill.name] })];
+    const p = planCustomers({ partners: [...PARTNERS, bill], vehicles });
+    assert.deepEqual(p.companies.map(c => c.fields.name), ['CROSSLAND CONSTRUCTION COMPANY, INC.']);
+    assert.deepEqual(p.contacts.map(c => [c.fields.name, c.company_partner_id]), [['Bill Misenhimer', 44]]);
+    const site = planSiteCustomers({ rows: [row('Trailer 539', { site: { id: 17, name: 'Centennial, Colorado' } })], vehicles, partners: [...PARTNERS, bill], sites: [{ id: 17, name: 'Centennial, Colorado', is_headquarters: false, company_id: null }] });
+    assert.equal(site.assign[0].name, 'CROSSLAND CONSTRUCTION COMPANY, INC.');
+    // A stand-alone person whose name merely contains a comma stays who they are
+    const solo = { id: 77, name: 'Smith, John', is_company: false, parent_id: false, commercial_partner_id: [77, 'Smith, John'] };
+    assert.deepEqual(planCustomers({ partners: [...PARTNERS, solo], vehicles: [vehicle('25-540', { driver_id: [77, 'Smith, John'] })] }).companies.map(c => c.fields.name), ['Smith, John']);
+});
+
 test('an existing OMNI company with the same name, written differently, is linked rather than duplicated', () => {
     const p = planCustomers({
         partners: PARTNERS, orders: [{ id: 1, partner_id: [44, CROSS.name] }],
