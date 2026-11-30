@@ -4,7 +4,7 @@ import { useToast } from '../ToastProvider'
 import { Modal, Field, Seg } from '../../ui'
 
 // Staff log a request: for a customer who called or emailed, or about a trailer
-// our own team spotted. `initial` can prefill { trailer, subject, reportedBy }.
+// our own team spotted. `initial` can prefill { trailer, site, subject, reportedBy }.
 export default function NewRequestModal({ initial = {}, onClose, onCreated }) {
     const toast = useToast()
     const [trailers, setTrailers] = useState([])
@@ -13,7 +13,7 @@ export default function NewRequestModal({ initial = {}, onClose, onCreated }) {
     const [f, setF] = useState({
         subject: initial.subject || '',
         trailer: initial.trailer != null ? String(initial.trailer) : '',
-        job_site_id: '',
+        job_site_id: initial.site != null ? String(initial.site) : '',
         reported_by: initial.reportedBy || 'customer',
         requester_name: '', requester_phone: '', requester_email: '',
         body: '',

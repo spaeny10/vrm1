@@ -16,6 +16,7 @@ import { RentalStatusBadge, RentalActionButtons, pricingLabel, useRentalEventFlo
 import ReportPanel from '../components/ReportPanel'
 import MentionInput, { extractMentions, renderNoteWithMentions } from '../components/MentionInput'
 import TagPicker, { NOTE_CATEGORIES, parseTags } from '../components/TagPicker'
+import TicketRow from '../components/helpdesk/TicketRow'
 
 const HEALTH_ORDER = ['offline', 'attention', 'watch', 'unknown', 'good', 'inactive']
 const CONTACT_ROLES = [
@@ -121,6 +122,8 @@ export default function SiteDetail() {
                             </div>
                         )}
                     </Card>
+
+                    {canEdit && <RequestsCard siteId={siteId} />}
 
                     <Card title="Rentals at this site" meta={rentals.length || null} flush
                         actions={!isTech && <Link to="/rentals" className="btn sm ghost">All rentals <Icon name="chevron" /></Link>}>
@@ -462,6 +465,21 @@ function EditBox({ value, onChange, onSave, onCancel }) {
 // ------------------------------------------------------------
 // Contacts
 // ------------------------------------------------------------
+// Help desk requests open for this site, so a site's problems are visible where the site is
+function RequestsCard({ siteId }) {
+    const fn = useCallback(() => apiGet('/tickets'), [])
+    const { data, loading } = useApiPolling(fn, 60000)
+    const open = (data?.tickets || []).filter(t => Number(t.job_site_id) === siteId && t.status !== 'resolved')
+    return (
+        <Card title="Open requests" meta={open.length || null} flush
+            actions={<Link className="btn ghost sm" to={`/helpdesk?new=1&site=${siteId}`}><Icon name="plus" />New request</Link>}>
+            {loading && !data ? <Loading /> : open.length === 0
+                ? <Empty compact>No open requests for this site.</Empty>
+                : <div className="list">{open.map(t => <TicketRow key={t.id} t={t} />)}</div>}
+        </Card>
+    )
+}
+
 function ContactsCard({ site, canEdit, workspace }) {
     const toast = useToast()
     const fn = useCallback(() => fetchSiteContacts(site.id), [site.id])

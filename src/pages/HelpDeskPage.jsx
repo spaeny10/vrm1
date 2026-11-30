@@ -80,7 +80,7 @@ export default function HelpDeskPage() {
             </div>
             {creating && (
                 <NewRequestModal
-                    initial={{ trailer: params.get('trailer'), subject: params.get('subject') || '', reportedBy: params.get('by') === 'team' ? 'team' : 'customer', source: params.get('by') === 'team' ? 'watch' : undefined }}
+                    initial={{ trailer: params.get('trailer'), site: params.get('site'), subject: params.get('subject') || '', reportedBy: params.get('by') === 'team' ? 'team' : 'customer', source: params.get('by') === 'team' ? 'watch' : undefined }}
                     onClose={closeNew}
                     onCreated={(ticket) => navigate(`/helpdesk/${ticket.id}`, { replace: true })} />
             )}
