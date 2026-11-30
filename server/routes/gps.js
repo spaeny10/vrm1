@@ -1,6 +1,6 @@
-import { getCachedWeather } from '../services/weather.js';
+import { freezeState, getCachedWeather, warmWeather } from '../services/weather.js';
 import { runClustering } from '../clustering.js';
-import { IC2_CLIENT_ID, IC2_CLIENT_SECRET, IC2_GROUP_ID, IC2_ORG_ID } from '../config.js';
+import { FREEZE_THRESHOLD_C, IC2_CLIENT_ID, IC2_CLIENT_SECRET, IC2_GROUP_ID, IC2_ORG_ID } from '../config.js';
 import { getGpsSuggestions, getJobSites, getPool, getTrailerAssignments, insertAuditLog, insertJobSite, linkIc2Device, updateGpsSuggestionStatus, updateTrailerGps, upsertTrailerAssignment } from '../db.js';
 import { getPepwaveForTrailer, hasVrmData } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
@@ -121,8 +121,15 @@ app.get('/api/map/sites', async (req, res) => {
             assignmentsByJobSite.get(a.job_site_id).push(a);
         }
 
-        const markers = jobSites
-            .filter(js => js.latitude != null && js.longitude != null)
+        const located = jobSites.filter(js => js.latitude != null && js.longitude != null);
+
+        // Every site on the map gets a weather reading, not only the ones a trailer
+        // happened to fetch. Expired readings refresh in the background; a site with
+        // no reading at all is worth a short wait so the first load is complete.
+        const warm = warmWeather(located);
+        if (warm.missing > 0) await Promise.race([warm.done, new Promise(r => setTimeout(r, 4000))]);
+
+        const markers = located
             .map(js => {
                 const trailers = assignmentsByJobSite.get(js.id) || [];
                 let worstStatus = 'healthy';
@@ -178,6 +185,8 @@ app.get('/api/map/sites', async (req, res) => {
                     geofence_breached: geofenceBreached,
                     weather: weather ? {
                         temperature: weather.temperature_current ?? null,
+                        temperature_low_24h: weather.temperature_low_24h ?? null,
+                        freeze: freezeState(weather.temperature_current, weather.temperature_low_24h),
                         weather_code: weather.weather_code ?? null,
                         cloud_cover_pct: weather.cloud_cover_pct ?? null,
                         wind_speed_kmh: weather.wind_speed_kmh ?? null,
@@ -187,7 +196,7 @@ app.get('/api/map/sites', async (req, res) => {
                 };
             });
 
-        res.json({ success: true, markers });
+        res.json({ success: true, markers, freeze_threshold_c: FREEZE_THRESHOLD_C });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

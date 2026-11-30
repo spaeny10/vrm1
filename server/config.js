@@ -41,6 +41,10 @@ export const allowedOrigins = process.env.ALLOWED_ORIGINS
 // Cache TTLs / staleness thresholds
 export const SITES_CACHE_TTL = 5 * 60 * 1000;
 export const WEATHER_CACHE_TTL = 60 * 60 * 1000; // 1 hour
+// Outside air temperature (°C) at or below which a site counts as freezing.
+// Lithium batteries must not be charged below freezing.
+export const FREEZE_THRESHOLD_C = Number.isFinite(parseFloat(process.env.FREEZE_THRESHOLD_C))
+    ? parseFloat(process.env.FREEZE_THRESHOLD_C) : 0;
 export const VRM_STALE_MS = 30 * 60 * 1000;
 // A Cerbo that has been silent this long while its router is online is a
 // fault to fix ("attention"); under it, the trailer is only on "watch".

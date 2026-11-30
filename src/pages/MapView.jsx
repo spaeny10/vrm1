@@ -34,9 +34,11 @@ function weatherWord(code) {
     const hit = WMO.find(([max]) => code <= max)
     return hit ? hit[1] : null
 }
+// Whole degrees, and never "-0"
+const fmtTemp = (n) => `${Math.round(n) || 0}°C`
 function weatherShort(w) {
     if (!w || w.temperature == null) return null
-    return [`${Math.round(w.temperature)}°C`, weatherWord(w.weather_code)].filter(Boolean).join(' · ')
+    return [fmtTemp(w.temperature), weatherWord(w.weather_code)].filter(Boolean).join(' · ')
 }
 function weatherLong(w) {
     if (!w) return null
@@ -45,6 +47,23 @@ function weatherLong(w) {
         w.wind_speed_kmh != null ? `wind ${Math.round(w.wind_speed_kmh)} km/h` : null,
         w.cloud_cover_pct != null ? `${Math.round(w.cloud_cover_pct)}% cloud` : null,
     ].filter(Boolean).join(' · ')
+}
+
+// Freezing matters because lithium batteries must not be charged below it.
+// The server decides (freeze: 'now' | 'forecast' | 'clear' | null); this page only words it.
+const isFreezing = (s) => s.freeze === 'now' || s.freeze === 'forecast'
+// The coldest a site gets: now, or at any hour of the next 24
+const coldest = (s) => Math.min(s.tempNow ?? Infinity, s.tempLow ?? Infinity)
+const dropsFurther = (s) => s.tempLow != null && (s.tempNow == null || Math.round(s.tempLow) < Math.round(s.tempNow))
+function freezeShort(s) {
+    if (!isFreezing(s)) return null
+    if (s.tempNow == null) return `low ${fmtTemp(s.tempLow)}`
+    return dropsFurther(s) ? `${fmtTemp(s.tempNow)} now · low ${fmtTemp(s.tempLow)}` : `${fmtTemp(s.tempNow)} now`
+}
+function freezeLong(s) {
+    if (s.freeze === 'now') return `Freezing now (${fmtTemp(s.tempNow)}).${dropsFurther(s) ? ` Low of ${fmtTemp(s.tempLow)} in the next 24 hours.` : ''}`
+    if (s.freeze === 'forecast') return `${s.tempNow != null ? `${fmtTemp(s.tempNow)} now, dropping` : 'Dropping'} to ${fmtTemp(s.tempLow)} in the next 24 hours.`
+    return null
 }
 
 function useTheme() {
@@ -106,6 +125,10 @@ export default function MapView() {
             const issueTrailers = (bySite.get(s.id) || [])
                 .filter(t => ISSUE_HEALTH.includes(t.health))
                 .sort((a, b) => ISSUE_HEALTH.indexOf(a.health) - ISSUE_HEALTH.indexOf(b.health))
+            // Coldest battery reading on the site, from units that report one
+            const coldBattery = (bySite.get(s.id) || [])
+                .filter(t => typeof t.battery_temp === 'number')
+                .reduce((low, t) => (!low || t.battery_temp < low.temp ? { unit: t.unit, temp: t.battery_temp } : low), null)
             const lat = s.latitude != null ? Number(s.latitude) : null
             const lng = s.longitude != null ? Number(s.longitude) : null
             return {
@@ -114,6 +137,10 @@ export default function MapView() {
                 geofence_radius_m: m?.geofence_radius_m || null,
                 geofence_breached: !!m?.geofence_breached,
                 weather: m?.weather || null,
+                freeze: m?.weather?.freeze || null,
+                tempNow: m?.weather?.temperature ?? null,
+                tempLow: m?.weather?.temperature_low_24h ?? null,
+                coldBattery,
                 issueTrailers,
                 hasIssues: s.issues > 0 || !!m?.geofence_breached,
             }
@@ -125,10 +152,19 @@ export default function MapView() {
     const counts = {
         all: sites.length,
         issues: sites.filter(s => s.hasIssues).length,
+        freezing: sites.filter(isFreezing).length,
+        noTemp: sites.filter(s => s.hasLoc && s.freeze == null).length,
         customer: sites.filter(s => !s.is_hq).length,
         hq: sites.filter(s => s.is_hq).length,
     }
-    const visible = sites.filter(s => filter === 'issues' ? s.hasIssues : filter === 'customer' ? !s.is_hq : filter === 'hq' ? s.is_hq : true)
+    const freezeMode = filter === 'freezing'
+    const freezeLimit = mapQ.data?.freeze_threshold_c ?? 0
+    const matching = sites.filter(s => filter === 'issues' ? s.hasIssues : freezeMode ? isFreezing(s) : filter === 'customer' ? !s.is_hq : filter === 'hq' ? s.is_hq : true)
+    // Freezing sites: the ones already frozen first, then by how cold they get
+    const visible = freezeMode
+        ? [...matching].sort((a, b) => ((a.freeze === 'now' ? 0 : 1) - (b.freeze === 'now' ? 0 : 1)) || (coldest(a) - coldest(b)))
+        : matching
+    const labelFor = (s) => freezeMode ? freezeShort(s) : weatherShort(s.weather)
     const onMap = visible.filter(s => s.hasLoc)
     const offMap = visible.filter(s => !s.hasLoc)
 
@@ -171,6 +207,7 @@ export default function MapView() {
                     <Chips value={filter} onChange={setFilter} options={[
                         { key: 'all', label: 'All', count: counts.all },
                         { key: 'issues', label: 'Has issues', dot: 'crit', count: counts.issues },
+                        { key: 'freezing', label: 'Freezing', dot: 'info', count: counts.freezing },
                         { key: 'customer', label: 'Customer sites', count: counts.customer },
                         { key: 'hq', label: 'HQ', count: counts.hq },
                     ]} />
@@ -215,13 +252,13 @@ export default function MapView() {
                                     )
                                 })}
 
-                                {showWx && onMap.filter(s => weatherShort(s.weather)).map(s => (
-                                    <Marker key={`w${s.id}-${theme}`} position={[s.lat, s.lng]} interactive={false} keyboard={false}
+                                {(showWx || freezeMode) && onMap.filter(s => labelFor(s)).map(s => (
+                                    <Marker key={`w${s.id}-${theme}-${freezeMode ? 'f' : 'w'}`} position={[s.lat, s.lng]} interactive={false} keyboard={false}
                                         icon={L.divIcon({
                                             className: '',
                                             iconSize: [0, 0],
                                             iconAnchor: [-(markerRadius(s.trailers) + 6), 11],
-                                            html: `<div style="display:inline-block;white-space:nowrap;padding:2px 7px;border-radius:6px;background:var(--surface);color:var(--text);border:1px solid var(--border-strong);font:600 11.5px var(--font);box-shadow:var(--shadow)">${weatherShort(s.weather)}</div>`,
+                                            html: `<div style="display:inline-block;white-space:nowrap;padding:2px 7px;border-radius:6px;background:var(--surface);color:var(--text);border:1px solid ${freezeMode && s.freeze === 'now' ? 'var(--info)' : 'var(--border-strong)'};font:600 11.5px var(--font);box-shadow:var(--shadow)">${labelFor(s)}</div>`,
                                         })} />
                                 ))}
                             </MapContainer>
@@ -230,17 +267,19 @@ export default function MapView() {
                         <section className="card" style={{ height: frameHeight, minHeight: 480, display: 'flex', flexDirection: 'column' }}>
                             <header className="card-head">
                                 <h3>Sites<span className="meta">{visible.length}</span></h3>
-                                <span className="faint" style={{ fontSize: 12.5 }}>issues first</span>
+                                <span className="faint" style={{ fontSize: 12.5 }}>{freezeMode ? 'coldest first' : 'issues first'}</span>
                             </header>
                             <div style={{ overflowY: 'auto', flex: 1 }}>
                                 {loading ? <Loading /> : visible.length === 0 ? (
-                                    <Empty compact title={filter === 'issues' ? 'No sites have issues' : 'No sites here'}>
-                                        {filter === 'issues' ? 'Every site is healthy right now.' : 'Try a different filter.'}
+                                    <Empty compact title={filter === 'issues' ? 'No sites have issues' : freezeMode ? 'No sites are freezing' : 'No sites here'}>
+                                        {filter === 'issues' ? 'Every site is healthy right now.'
+                                            : freezeMode ? (mapQ.data ? `No site is at or below ${freezeLimit}°C now or in the next 24 hours.` : 'Temperatures are still loading.')
+                                                : 'Try a different filter.'}
                                     </Empty>
                                 ) : (
                                     <div className="list">
                                         {onMap.map(s => (
-                                            <SiteRow key={s.id} s={s} showWx={showWx} selected={selectedId === s.id} onClick={() => focus(s)} />
+                                            <SiteRow key={s.id} s={s} showWx={showWx} freezeMode={freezeMode} selected={selectedId === s.id} onClick={() => focus(s)} />
                                         ))}
                                         {offMap.length > 0 && (
                                             <>
@@ -254,6 +293,12 @@ export default function MapView() {
                                 )}
                             </div>
                             <div className="card-foot" style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                                {freezeMode && (
+                                    <div style={{ flexBasis: '100%' }}>
+                                        Outside air at or below {freezeLimit}°C now or within 24 hours.
+                                        {counts.noTemp > 0 && ` No temperature yet for ${plural(counts.noTemp, 'site')}.`}
+                                    </div>
+                                )}
                                 {['attention', 'offline', 'watch', 'good'].map(k => (
                                     <span key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Dot tone={WORST[k].tone} />{WORST[k].label}</span>
                                 ))}
@@ -271,7 +316,7 @@ function siteSummary(s) {
     return s.issues ? `${plural(s.trailers, 'trailer')} · ${s.issues} with issues` : `${plural(s.trailers, 'trailer')} · all healthy`
 }
 
-function SiteRow({ s, showWx, selected, onClick, to }) {
+function SiteRow({ s, showWx, freezeMode, selected, onClick, to }) {
     const w = WORST[s.worst] || WORST.empty
     const body = (
         <>
@@ -281,11 +326,18 @@ function SiteRow({ s, showWx, selected, onClick, to }) {
                     {s.name}
                     {s.is_hq && <Badge tone="info">HQ</Badge>}
                     {s.geofence_breached && <Badge tone="crit">Geofence breach</Badge>}
+                    {freezeMode && s.freeze === 'now' && <Badge tone="info">Freezing now</Badge>}
+                    {freezeMode && s.freeze === 'forecast' && <Badge tone="plain">Freezing within 24h</Badge>}
                 </div>
                 <div className="desc">{s.customer?.name || (s.is_hq ? 'Big View yard' : s.address || 'No customer')}</div>
                 <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>{siteSummary(s)}</div>
             </div>
-            {showWx && weatherShort(s.weather) && <div className="side">{`${Math.round(s.weather.temperature)}°C`}</div>}
+            {freezeMode ? (
+                <div className="side" style={{ display: 'grid', gap: 3, justifyItems: 'end' }}>
+                    {s.tempNow != null && <span>{fmtTemp(s.tempNow)}</span>}
+                    {dropsFurther(s) && <span className="faint" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>low {fmtTemp(s.tempLow)}</span>}
+                </div>
+            ) : showWx && weatherShort(s.weather) && <div className="side">{fmtTemp(s.weather.temperature)}</div>}
         </>
     )
     if (to) return <Link to={to} className="list-row">{body}</Link>
@@ -325,6 +377,8 @@ function SitePopup({ s, showWeather }) {
                 </div>
             )}
             {s.geofence_breached && <div style={{ color: 'var(--crit)', fontWeight: 600 }}>Geofence breach: a trailer has left the site boundary.</div>}
+            {isFreezing(s) && <div style={{ color: 'var(--info)', fontWeight: 600 }}>{freezeLong(s)}</div>}
+            {isFreezing(s) && s.coldBattery && <div className="muted">Coldest battery here: {fmtTemp(s.coldBattery.temp)} ({s.coldBattery.unit})</div>}
             {showWeather && s.weather && <div className="muted">{weatherLong(s.weather)}</div>}
             <Link to={`/site/${s.id}`} style={{ color: 'var(--accent)', fontWeight: 600 }}>Open site →</Link>
         </div>
