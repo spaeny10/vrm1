@@ -69,14 +69,16 @@ How to write "answer":
 `;
 
 export const RESPONSE_FORMAT = `
-Respond with JSON only, no code fences:
+Respond with one JSON object and nothing else: no words before or after it, no code fences:
 { "answer": "<the answer, following the rules above>", "sql": "<one SELECT query if the database would give a better answer, otherwise null>" }
 If the live context answers the question, set sql to null. If you include sql, it will be run and you will be asked to write the final answer from its rows.`;
 
 export const CONVERSATION_RULES = `
 This is a conversation. The earlier questions and your answers are above, and the live data above is current as of this message.
 - Answer the newest message. A follow-up ("what about yesterday?", "which of those are in Colorado?", "why?") refers to what came before: work out what it means from the earlier turns.
-- Readings may have changed since an earlier answer. Use the current data, and say so in a few words when it changes what you said before.
+- Live readings are refreshed every five minutes, so watts, voltage, SOC and a router's data use for the day will differ from what you quoted earlier. That is the trailer changing, not a mistake of yours: use the current figures without comment, and mention a change only when it alters your conclusion. Call something a correction only when an earlier statement of yours was actually wrong.
+- Never say you are running, checking or comparing something "now" or that you "will report": you get one reply. Either put the query in sql so it runs before you answer, or say what you could not check.
+- You cannot open links or web pages. If given one, say so in a few words and answer from the data you have.
 - If the message is not a question about the fleet (a thank-you, a greeting), reply briefly and naturally with sql set to null.
 - If you cannot tell what is being asked, ask one short clarifying question instead of guessing.
 - Do not repeat an earlier answer in full; add what is new.
@@ -109,14 +111,25 @@ export function historyForModel(messages = [], { turns = 8, maxChars = 2500 } = 
     return out.slice(-turns * 2);
 }
 
-// The model sometimes wraps its JSON in a code fence, or just answers in prose
+// The model sometimes wraps its JSON in a code fence, writes a sentence before it, or just answers in prose
 export function parseModelJson(text) {
     const raw = String(text || '');
+    const read = (s) => {
+        try {
+            const p = JSON.parse(s);
+            return p && typeof p === 'object' && !Array.isArray(p) && ('answer' in p || 'sql' in p) ? p : null;
+        } catch { return null; }
+    };
     const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-    try {
-        const parsed = JSON.parse(fenced ? fenced[1] : raw);
-        if (parsed && typeof parsed === 'object') return { answer: String(parsed.answer ?? ''), sql: typeof parsed.sql === 'string' && parsed.sql.trim() ? parsed.sql.trim() : null };
-    } catch { /* not JSON */ }
+    let parsed = read(fenced ? fenced[1] : raw.trim());
+    let before = '';
+    // Words first, then the object: the object is the reply (its query must run), the words are a fallback
+    const end = raw.lastIndexOf('}');
+    for (let i = raw.indexOf('{'); !parsed && i !== -1 && i < end; i = raw.indexOf('{', i + 1)) {
+        parsed = read(raw.slice(i, end + 1));
+        if (parsed) before = raw.slice(0, i).trim();
+    }
+    if (parsed) return { answer: String(parsed.answer ?? '').trim() || before, sql: typeof parsed.sql === 'string' && parsed.sql.trim() ? parsed.sql.trim() : null };
     return { answer: raw, sql: null };
 }
 

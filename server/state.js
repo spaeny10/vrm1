@@ -31,6 +31,10 @@ export const socStartOfDay = new Map();
 // Integrates DC load power over time when CE diagnostic unavailable
 export const consumptionAccumulator = new Map();
 
+// Solar counted so far today: siteId -> { date, wh, yt, yy, at }. yt / yy are the trailer's own
+// "yield today" / "yield yesterday" counters as last read; wh is what was harvested this (UTC) day.
+export const yieldTracker = new Map();
+
 // Daily energy per site: siteId -> Map(date -> { yield_wh, consumed_wh, ... })
 export const dailyEnergy = new Map();
 

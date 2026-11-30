@@ -86,6 +86,12 @@ test('model output is read whether it is bare JSON, fenced JSON or prose', () =>
     assert.deepEqual(parseModelJson('{"answer":"a","sql":null}'), { answer: 'a', sql: null });
     assert.deepEqual(parseModelJson('```json\n{"answer":"a","sql":" SELECT 1 "}\n```'), { answer: 'a', sql: 'SELECT 1' });
     assert.deepEqual(parseModelJson('Just words.'), { answer: 'Just words.', sql: null });
+    // A sentence, then the object (what the model did when asked to double-check a figure): the query must not be lost
+    assert.deepEqual(parseModelJson('I can\'t open the link, so I\'m checking the database.\n{"answer":"The 2,435 Wh sat in consumed_wh.","sql":"WITH sid AS (SELECT 1) SELECT * FROM sid"}'),
+        { answer: 'The 2,435 Wh sat in consumed_wh.', sql: 'WITH sid AS (SELECT 1) SELECT * FROM sid' });
+    assert.deepEqual(parseModelJson('Checking. {"answer":"","sql":"SELECT 1"} Done.'), { answer: 'Checking.', sql: 'SELECT 1' });
+    // Braces in ordinary prose are not a reply object
+    assert.deepEqual(parseModelJson('Use {curly} braces {"x":1}'), { answer: 'Use {curly} braces {"x":1}', sql: null });
 });
 
 test('Markdown the model used anyway is flattened to plain lines', () => {

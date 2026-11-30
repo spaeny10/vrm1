@@ -1,9 +1,31 @@
 import { TRAILER_SPECS } from '../config.js';
-import { dailyEnergy, socStartOfDay, consumptionAccumulator, dbAvailable, snapshotCache } from '../state.js';
+import { dailyEnergy, socStartOfDay, consumptionAccumulator, dbAvailable, snapshotCache, yieldTracker } from '../state.js';
 import { todayStr, extractMpptState } from '../lib/util.js';
 import { upsertDailyEnergy, getAllDailyEnergy } from '../db.js';
 
-export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, voltage, batterySoc, dcLoadW = null, loadCurrent = null, expectedYieldWh = null) {
+// How much solar came in between two readings of a trailer's "yield today" counter, in kWh.
+//
+// The counter belongs to the trailer, and it resets when the trailer's own day turns over, which
+// is whenever its clock says midnight. A Cerbo left on the wrong timezone resets in the middle of
+// the local day, so "the last reading of the day" can be the afternoon alone. Adding up the
+// increases is right whenever the reset happens.
+//   prev / now: { yt: yield today (kWh), yy: yield yesterday (kWh) }   hours: time between them
+export function yieldIncrement(prev, now, hours = 0.1) {
+    if (!prev || prev.yt == null || now?.yt == null) return 0;
+    if (!(hours > 0) || hours > 26) return 0;                 // too long a gap to say anything
+    let kwh;
+    if (now.yt >= prev.yt) kwh = now.yt - prev.yt;
+    // The counter went down and "yesterday" changed: the trailer's day turned over. What came in
+    // is the rest of the old day (its final total less what we had seen) plus the new day so far.
+    else if (now.yy != null && prev.yy != null && now.yy !== prev.yy) kwh = now.yt + Math.max(0, now.yy - prev.yt);
+    else if (now.yy == null && now.yt < 0.5 * prev.yt) kwh = now.yt;
+    else return 0;                                            // a reading that dipped without the day turning over
+    // More than the panels could make in that time is a bad reading, not sunshine
+    const most = (TRAILER_SPECS.solar.total_watts / 1000) * 1.5 * Math.max(hours, 0.1);
+    return Math.min(kwh, most);
+}
+
+export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, voltage, batterySoc, dcLoadW = null, loadCurrent = null, expectedYieldWh = null, yieldYesterday = null) {
     const date = todayStr();
     const now = Date.now();
     if (!dailyEnergy.has(siteId)) {
@@ -11,7 +33,16 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
     }
     const siteData = dailyEnergy.get(siteId);
 
-    const yieldWh = yieldToday !== null ? yieldToday * 1000 : null;
+    // Solar harvested during this (UTC) day: the increases in the trailer's counter, added up
+    let yieldWh = siteData[date]?.yield_wh ?? null;
+    if (yieldToday !== null) {
+        const tr = yieldTracker.get(siteId);
+        // After a restart there is no earlier reading: carry on from what is recorded for today
+        const soFar = !tr ? (siteData[date]?.yield_wh ?? 0) : tr.date === date ? tr.wh : 0;
+        const added = tr ? yieldIncrement({ yt: tr.yt, yy: tr.yy }, { yt: yieldToday, yy: yieldYesterday }, (now - tr.at) / 3600000) : 0;
+        yieldWh = Math.round((soFar + added * 1000) * 10) / 10;
+        yieldTracker.set(siteId, { date, wh: yieldWh, yt: yieldToday, yy: yieldYesterday, at: now });
+    }
     let consumedWh = null;
     let consumptionSource = null;
 

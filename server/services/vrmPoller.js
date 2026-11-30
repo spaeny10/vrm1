@@ -135,7 +135,7 @@ export async function pollAllSites() {
                         } catch { }
                     }
 
-                    if (live) updateDailyEnergy(site.idSite, site.name, yieldToday, consumedAh, batteryVoltage, snapshot.battery_soc, dcLoadW, loadCurrent, expectedYieldWh);
+                    if (live) updateDailyEnergy(site.idSite, site.name, yieldToday, consumedAh, batteryVoltage, snapshot.battery_soc, dcLoadW, loadCurrent, expectedYieldWh, yieldYesterday);
 
                     if (live && yieldYesterday !== null) {
                         const yesterday = new Date();

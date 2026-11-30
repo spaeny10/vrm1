@@ -28,7 +28,7 @@ import {
     getComponents, insertComponent, updateComponent,
     computeDailyMetrics, getFleetAnalyticsSummary, getJobSiteRankings,
     getAnalyticsByJobSite, getAnalyticsByTrailer, getAnalyticsDateRange,
-    upsertDailyEnergy, getAllDailyEnergy,
+    upsertDailyEnergy, getAllDailyEnergy, recomputeDailyYield,
     insertAlertHistory, resolveAlert, getActiveAlerts, getAlertHistory,
     getBatteryHistory,
     createUser, getUserByUsername, getUserById, getUsers, updateUser, deleteUser,
@@ -372,6 +372,17 @@ async function start() {
 
     // Seed daily energy from DB before polling starts
     if (dbAvailable) {
+        // Each day's solar is recounted from the stored readings first: two weeks the first time (days were
+        // once recorded as the last counter reading, which is wrong for a trailer whose counter resets
+        // mid-day), then yesterday and today on every start, which also covers the time the server was down.
+        try {
+            const first = (await getSetting('daily_yield_recounted', 'no')) !== 'yes';
+            const changed = await recomputeDailyYield(first ? 14 : 1);
+            if (first) await setSetting('daily_yield_recounted', 'yes');
+            console.log(`  Daily solar recounted from readings: ${changed.length} day${changed.length === 1 ? '' : 's'} corrected${first ? ' (two-week recount)' : ''}`);
+        } catch (err) {
+            console.error('  Daily solar recount failed:', err.message);
+        }
         await seedDailyEnergyFromDb();
 
         // Seed default admin user if no users exist
