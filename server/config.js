@@ -34,6 +34,11 @@ export const ODOO_SYNC_MINUTES = Math.max(5, parseInt(process.env.ODOO_SYNC_MINU
 // Which Odoo records are BIGView's: the trailer model and the rental product
 export const ODOO_TRAILER_MODEL = process.env.ODOO_TRAILER_MODEL || 'BV1305';
 export const ODOO_RENTAL_PRODUCT = process.env.ODOO_RENTAL_PRODUCT || 'BV+ TR1305 Rental';
+// Help desk: open tickets in these Odoo teams are brought into OMNI's help desk
+export const ODOO_HELPDESK_TEAMS = (process.env.ODOO_HELPDESK_TEAMS ?? '14,25').split(',').map(s => parseInt(s)).filter(Number.isInteger);
+export const ODOO_IMPORT_TICKETS = process.env.ODOO_IMPORT_TICKETS !== 'false' && ODOO_HELPDESK_TEAMS.length > 0;
+// Messages from these email domains are ours; anyone else writing on a ticket is a customer
+export const ODOO_STAFF_DOMAINS = (process.env.ODOO_STAFF_DOMAINS || 'bigview.ai,jetstreamsys.com').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 
 // JWT Authentication
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {

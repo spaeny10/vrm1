@@ -38,6 +38,7 @@ export default function OdooSyncPage() {
     const canSync = user?.role === 'admin' || user?.role === 'technician'
     const [filter, setFilter] = useState('all')
     const [syncing, setSyncing] = useState(false)
+    const [switching, setSwitching] = useState(false)
 
     const statusFn = useCallback(() => apiGet('/odoo/status'), [])
     const diffFn = useCallback(() => apiGet('/odoo/fleet-diff'), [])
@@ -52,6 +53,17 @@ export default function OdooSyncPage() {
             if (run.status === 'ok') toast.success('Synced with Odoo')
             else toast.error(run.errors?.[0]?.message || 'The sync did not finish cleanly')
         } catch (err) { toast.error(err.message) } finally { setSyncing(false) }
+    }
+
+    const setImporting = async (on) => {
+        setSwitching(true)
+        try {
+            const { result } = await apiPost('/odoo/helpdesk-import', { on })
+            await refetchStatus()
+            if (!on) toast.success('Import paused. Requests already brought in stay in the help desk.')
+            else if (result?.errors?.length) toast.error(`${result.imported} brought in, ${result.errors.length} could not be: ${result.errors[0].message}`)
+            else toast.success(result?.imported || result?.linked ? `${plural((result.imported || 0) + (result.linked || 0), 'request')} brought into the help desk` : 'Import is on. Nothing new to bring in.')
+        } catch (err) { toast.error(err.message) } finally { setSwitching(false) }
     }
 
     if (loading && !status) return <Loading />
@@ -141,6 +153,23 @@ export default function OdooSyncPage() {
                                     </div>
                                 )}
                             </Card>
+                            {status.help_desk?.available && (
+                                <Card title="Help desk">
+                                    <KV items={[
+                                        ['Open tickets in Odoo', status.help_desk.open_in_odoo],
+                                        ['Brought into OMNI', status.help_desk.in_omni ? `${status.help_desk.in_omni} (${status.help_desk.open_in_omni} open)` : 'None yet'],
+                                        ['Importing', <Badge key="i" tone={status.help_desk.importing ? 'ok' : 'off'} dot>{status.help_desk.importing ? 'On' : 'Off'}</Badge>],
+                                    ]} />
+                                    <div className="faint" style={{ fontSize: 12.5, margin: '10px 0' }}>
+                                        {status.help_desk.importing
+                                            ? 'Each sync brings in new open tickets and new replies from Odoo’s BIGView teams. No emails are sent.'
+                                            : 'Brings Odoo’s open BIGView tickets into the help desk with their history, dates and owners, then keeps them up to date. No emails are sent, and nothing changes in Odoo.'}
+                                    </div>
+                                    {canSync && (status.help_desk.importing
+                                        ? <button className="btn sm" disabled={switching} onClick={() => setImporting(false)}>Pause import</button>
+                                        : <button className="btn primary sm" disabled={switching || !status.help_desk.open_in_odoo} onClick={() => setImporting(true)}>{switching ? 'Importing…' : `Bring in ${plural(status.help_desk.open_in_odoo, 'open ticket')}`}</button>)}
+                                </Card>
+                            )}
                             <Card title="Last sync">
                                 <KV items={[
                                     ['Result', <Badge key="r" tone={runTone} dot>{runLabel}</Badge>],
@@ -150,6 +179,7 @@ export default function OdooSyncPage() {
                                     ['Subscriptions', status.records['sale.order']?.present ?? 0],
                                     ['Customers and contacts', status.records['res.partner']?.present ?? 0],
                                     (status.records['fleet.vehicle']?.missing || 0) > 0 && ['Removed from Odoo', status.records['fleet.vehicle'].missing],
+                                    last?.counts?.help_desk && ['Help desk', helpDeskLine(last.counts.help_desk)],
                                 ]} />
                                 <div className="faint" style={{ fontSize: 12.5, marginTop: 10 }}>OMNI reads from Odoo and never changes anything there.</div>
                             </Card>
@@ -159,6 +189,17 @@ export default function OdooSyncPage() {
             )}
         </Page>
     )
+}
+
+// What the last run did to the help desk, in a few words
+function helpDeskLine(h) {
+    const parts = [
+        h.imported ? `${h.imported} new` : null,
+        h.messages_added ? plural(h.messages_added, 'new message') : null,
+        h.closed ? `${h.closed} closed` : null,
+        h.waiting ? `${h.waiting} still to come` : null,
+    ].filter(Boolean)
+    return parts.length ? parts.join(' · ') : 'Up to date'
 }
 
 function odooLine(o, type) {

@@ -6,21 +6,27 @@
 // at. Comparing the mirror with OMNI happens elsewhere (odooCompare);
 // this file never changes OMNI's own records.
 // ============================================================
-import { ODOO_ENABLED, ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT } from '../config.js';
+import { ODOO_ENABLED, ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT, ODOO_HELPDESK_TEAMS, ODOO_IMPORT_TICKETS } from '../config.js';
 import {
     upsertOdooRecords, countOdooRecords, markOdooMissing,
-    startOdooRun, finishOdooRun, closeStaleOdooRuns,
+    startOdooRun, finishOdooRun, closeStaleOdooRuns, getSetting,
 } from '../db.js';
 import { parseDeviceTime } from '../lib/util.js';
 import { searchReadAll, readByIds, OdooAuthError } from './odooClient.js';
 import { m2oId } from './odooMap.js';
+import { importOdooTickets } from './odooImport.js';
 
 const VEHICLE_FIELDS = ['name', 'license_plate', 'vin_sn', 'driver_id', 'model_id', 'state_id', 'location', 'active', 'write_date'];
 const ORDER_FIELDS = ['name', 'partner_id', 'partner_shipping_id', 'plan_id', 'subscription_state', 'start_date', 'next_invoice_date', 'end_date', 'client_order_ref', 'write_date'];
 const LINE_FIELDS = ['order_id', 'product_id', 'name', 'product_uom_qty', 'price_unit', 'discount', 'write_date'];
 const PARTNER_FIELDS = ['name', 'is_company', 'parent_id', 'commercial_partner_id', 'email', 'phone', 'street', 'city', 'state_id', 'zip', 'function', 'write_date'];
+const TICKET_FIELDS = ['name', 'team_id', 'stage_id', 'user_id', 'partner_id', 'partner_name', 'partner_email', 'partner_phone', 'priority', 'description', 'create_date', 'create_uid', 'close_date', 'x_triage_incident_key', 'write_date'];
+const MESSAGE_FIELDS = ['res_id', 'date', 'author_id', 'email_from', 'message_type', 'subtype_id', 'is_internal', 'body', 'attachment_ids', 'write_date'];
+const USER_FIELDS = ['name', 'login', 'email', 'write_date'];
 // Subscriptions that are running or paused; quotes, renewal drafts and ended ones are left out
 const LIVE_STATES = ['3_progress', '4_paused'];
+
+export const TICKET_IMPORT_SETTING = 'odoo_ticket_import';
 
 let running = false;
 let lastRun = null;
@@ -103,6 +109,43 @@ export async function runOdooSync({ trigger = 'schedule' } = {}) {
             // Only referenced partners are read, so one that drops out is "no longer used", not deleted
             counts.partners = await store('res.partner', [...people, ...companies], { markMissing: false });
         });
+
+        // Help desk: open tickets in BIGView's teams, their conversations, and who owns them
+        if (ODOO_IMPORT_TICKETS) {
+            const tickets = await step('tickets', async () => {
+                const rows = await searchReadAll('helpdesk.ticket', { domain: [['team_id', 'in', ODOO_HELPDESK_TEAMS], ['stage_id.fold', '=', false]], fields: TICKET_FIELDS });
+                counts.tickets = await store('helpdesk.ticket', rows);
+                return rows;
+            });
+            const gotMessages = tickets && await step('ticket messages', async () => {
+                const rows = tickets.length ? await searchReadAll('mail.message', {
+                    domain: [['model', '=', 'helpdesk.ticket'], ['res_id', 'in', tickets.map(t => t.id)], ['message_type', 'in', ['email', 'comment']]],
+                    fields: MESSAGE_FIELDS,
+                }) : [];
+                counts.ticket_messages = await store('mail.message', rows, { markMissing: false });
+                return true;
+            });
+            // Odoo's own users: who owns each ticket, and whose messages are ours rather than a
+            // customer's. If this read is refused the import still works, going by name and email domain.
+            if (tickets && !authFailed) {
+                try {
+                    const rows = await searchReadAll('res.users', { domain: [['share', '=', false]], fields: USER_FIELDS });
+                    await store('res.users', rows, { markMissing: false });
+                } catch (err) {
+                    // Optional: many API users may not read the user list. Not an error worth a red banner.
+                    console.warn('Odoo sync [odoo users]: skipped:', err.message);
+                }
+            }
+            // Bringing them into the help desk is switched on by a person (Odoo sync page).
+            // Import only from a complete read: a half-read conversation would be imported half.
+            const importing = (await getSetting(TICKET_IMPORT_SETTING, 'off')) === 'on';
+            if (importing && tickets && gotMessages && !counts.tickets.held) {
+                await step('help desk import', async () => {
+                    counts.help_desk = await importOdooTickets();
+                    for (const e of counts.help_desk.errors) errors.push({ step: `ticket ${e.odoo_id}`, message: e.message });
+                });
+            }
+        }
     } finally {
         const held = Object.values(counts).some(c => c?.held);
         // Nothing at all came back: failed. Some did: partial.

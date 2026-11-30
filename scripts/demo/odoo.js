@@ -122,14 +122,87 @@ subscription({ owner: 'desert', site: 'phoenix', plan: PLANS.monthly, qty: billi
 subscription({ owner: 'desert', site: 'phoenix', plan: PLANS.monthly, qty: 2, state: '6_churn', ref: 'Phoenix phase 1 (ended)' })  // ended: not live
 subscription({ alarmOnly: true, plan: PLANS.monthly })                                                                   // the other business line
 
+// ---------- help desk ----------
+const STAGES = [
+    { id: 10, name: 'New - Pending Assigned', fold: false },
+    { id: 41, name: 'Pending Customer - Stops SLA', fold: false },
+    { id: 44, name: 'In Progress', fold: false },
+    { id: 30, name: 'On Hold', fold: false },
+    { id: 13, name: 'Resolved - Ready to review', fold: true },
+    { id: 57, name: 'Closed', fold: true },
+]
+const stage = (id) => [id, STAGES.find(x => x.id === id).name]
+const TEAM = { ops: [25, 'BIGView Technical Operations & Monitoring'], bigview: [14, 'BigView'], other: [3, 'Technical Support'] }
+// Odoo's own users. Riley also has an OMNI login; Aaron does not.
+const odooUsers = [
+    { id: 30, name: 'Riley Technical Manager', login: 'riley@bigview.example', email: 'riley@bigview.example', share: false, write_date: STAMP },
+    { id: 31, name: 'Aaron Hubbard', login: 'ahubbard@bigview.example', email: 'ahubbard@bigview.example', share: false, write_date: STAMP },
+    // A customer's portal login is an Odoo user too, but not one of ours
+    { id: 90, name: 'Dana Ruiz', login: 'dana.ruiz@acme-construction.example', email: 'dana.ruiz@acme-construction.example', share: true, write_date: STAMP },
+]
+const helpTickets = []
+const mailMessages = []
+let mid = 50000
+function helpTicket({ id, name, team = TEAM.ops, stageId = 10, user = false, owner = null, priority = '0', description, key = false, created = '2026-11-27 15:00:00', creator = [1, 'OdooBot'], thread = [] }) {
+    const person = owner && partners.find(x => x.id === contactId[owner])
+    helpTickets.push({
+        id, name, team_id: team, stage_id: stage(stageId), user_id: user, priority, description, x_triage_incident_key: key,
+        partner_id: person ? contact(owner) : false, partner_name: person ? person.name : false, partner_email: person ? person.email : false, partner_phone: person ? person.phone : false,
+        create_date: created, create_uid: creator, close_date: false, write_date: STAMP,
+    })
+    for (const m of thread) {
+        mailMessages.push({
+            id: mid++, model: 'helpdesk.ticket', res_id: id, date: m.date, email_from: m.from, author_id: false,
+            message_type: m.type || 'email', subtype_id: m.note ? [2, 'Note'] : [1, 'Discussions'], is_internal: !!m.note,
+            body: m.body, attachment_ids: m.attachments || [], write_date: STAMP,
+        })
+    }
+}
+const RILEY = '"Riley Technical Manager" <riley@bigview.example>'
+const DANA = '"Dana Ruiz" <dana.ruiz@acme-construction.example>'
+// A customer's email thread, with the quoted history every reply drags along
+helpTicket({
+    id: 20443, name: 'Dallas Substation - cameras unreachable (BV-101, BV-102)', owner: 'acme', user: [30, 'Riley Technical Manager'],
+    description: '<p>Good afternoon! We are unable to connect to the cameras on this site. Can you look into it?</p>',
+    thread: [
+        { date: '2026-11-27 15:00:00', from: DANA, body: '<p>Good afternoon! We are unable to connect to the cameras on this site. Can you look into it?</p>' },
+        { date: '2026-11-27 15:00:05', from: '"OdooBot" <odoobot@example.com>', type: 'auto_comment', body: '<p>Dear Dana Ruiz, your request has been received.</p>' },
+        { date: '2026-11-28 14:24:00', from: RILEY, body: '<p>Hi Dana,</p><p>Is it only the cameras on BV-102?</p><blockquote><p>Good afternoon! We are unable to connect…</p></blockquote>' },
+        { date: '2026-11-29 11:09:00', from: '"Luis Ortega" <lortega@acme-construction.example>', body: '<div>Both PTZs on BV-101 and the 180 on BV-102.</div><div data-o-mail-quote="1">On Nov 28 Riley wrote:</div><p data-o-mail-quote="1">Is it only the cameras on BV-102?</p>' },
+        { date: '2026-11-29 12:00:00', from: RILEY, note: true, type: 'comment', body: '<p>Can reach all three over RTSP from here. Suspect their NVR.</p>', attachments: [901] },
+    ],
+})
+// The monitoring bot: no customer, the trailer is in the incident key
+helpTicket({ id: 20450, name: '[BOT] Trailer BV-115: Router and all 4 cameras offline', team: TEAM.bigview, key: 'trailer-BV-115', description: '<p>ICMP ping unavailable since 10:53:24 Nov 28 (2+ days).</p>', created: '2026-11-28 16:53:00', creator: [31, 'Aaron Hubbard'] })
+helpTicket({ id: 20451, name: '[BOT] Trailer BV-107: Battery critical', team: TEAM.bigview, key: 'trailer-BV-107', priority: '3', description: '<p>Battery below 20% for 6 hours.</p>', created: '2026-11-29 09:10:00', creator: [31, 'Aaron Hubbard'] })
+// Internal work, owned by someone with no OMNI login
+helpTicket({
+    id: 20460, name: 'Replace both PTZs on Trailer BV-118', team: TEAM.bigview, stageId: 44, user: [31, 'Aaron Hubbard'], priority: '2', creator: [31, 'Aaron Hubbard'],
+    description: '<p>Both PTZs fogging. Parts ordered.</p>', created: '2026-11-20 13:00:00',
+    thread: [{ date: '2026-11-25 18:30:00', from: '"Aaron Hubbard" <ahubbard@bigview.example>', note: true, type: 'comment', body: '<p>Parts arrived, scheduling the swap.</p>' }],
+})
+// Waiting on the customer
+helpTicket({
+    id: 20470, name: 'Gate camera angle at Denver Tech Center', owner: 'skyline', stageId: 41, user: [30, 'Riley Technical Manager'],
+    description: '<p>Can the gate camera be turned toward the north entrance?</p>', created: '2026-11-24 17:00:00',
+    thread: [{ date: '2026-11-24 19:00:00', from: RILEY, body: '<p>Yes. Which entrance exactly, the truck gate or the pedestrian one?</p>' }],
+})
+// Not ours to import: already closed, and another team's
+helpTicket({ id: 20300, name: 'BV-104 loose mast bolt', team: TEAM.bigview, stageId: 57, description: '<p>Tightened.</p>', created: '2026-10-02 12:00:00' })
+helpTicket({ id: 20301, name: 'Printer offline at Hope Church', team: TEAM.other, description: '<p>Not a BIGView ticket.</p>' })
+
 export const ODOO_DATA = {
     'fleet.vehicle': vehicles,
     'res.partner': partners,
     'sale.order': orders,
     'sale.order.line': lines,
+    'helpdesk.ticket': helpTickets,
+    'helpdesk.stage': STAGES,
+    'mail.message': mailMessages,
+    'res.users': odooUsers,
 }
 // Which model a many2one field points at, for dotted paths such as order_id.subscription_state
-const RELATED = { order_id: 'sale.order', partner_id: 'res.partner', driver_id: 'res.partner' }
+const RELATED = { order_id: 'sale.order', partner_id: 'res.partner', driver_id: 'res.partner', stage_id: 'helpdesk.stage' }
 
 function valueAt(record, path) {
     const [field, ...rest] = path.split('.')
@@ -183,6 +256,15 @@ export function registerFakeOdoo(app, express) {
         // The app must never write to Odoo
         console.error(`!!! fake Odoo: REFUSED write attempt ${model}.${method}`)
         res.status(405).json({ name: 'odoo.exceptions.AccessError', message: `${method} is not allowed: this Odoo is read-only for OMNI`, arguments: [method] })
+    })
+
+    // Add a record, such as a new reply on a ticket (demo only)
+    app.post('/sim/odoo/add', express.json(), (req, res) => {
+        const { model, record } = req.body || {}
+        if (!ODOO_DATA[model]) return res.status(404).json({ error: 'no such model' })
+        const id = record.id ?? Math.max(0, ...ODOO_DATA[model].map(r => r.id)) + 1
+        ODOO_DATA[model].push({ write_date: new Date().toISOString().slice(0, 19).replace('T', ' '), ...record, id })
+        res.json({ ok: true, id })
     })
 
     // Change a record the way a person editing Odoo would (demo only)

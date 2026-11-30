@@ -116,6 +116,9 @@ export default function HelpDeskTicket() {
                                 ['First reply', t.first_response_at ? fmtDateTime(t.first_response_at) : t.customer_visible ? 'Not yet' : '—'],
                                 resolved && ['Resolved', fmtDateTime(t.resolved_at)],
                                 ['Shared with customer', t.customer_visible ? 'Yes' : 'No, internal'],
+                                t.external_source === 'odoo' && ['Imported from', t.external_url
+                                    ? <a key="x" className="link" href={t.external_url} target="_blank" rel="noreferrer">Odoo #{t.external_id}</a>
+                                    : `Odoo #${t.external_id}`],
                             ]} />
                         </div>
                     </Card>

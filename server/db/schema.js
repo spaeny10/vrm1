@@ -604,6 +604,14 @@ export async function applySchema(client) {
       )
     `);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_id, created_at)`);
+        // Requests brought in from another help desk keep that system's id, so an import
+        // can be run again without making duplicates and the request can link back.
+        await client.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS external_source TEXT`);
+        await client.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS external_id TEXT`);
+        await client.query(`ALTER TABLE tickets ADD COLUMN IF NOT EXISTS external_url TEXT`);
+        await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_external ON tickets(external_source, external_id) WHERE external_id IS NOT NULL`);
+        await client.query(`ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS external_id TEXT`);
+        await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_ticket_messages_external ON ticket_messages(ticket_id, external_id) WHERE external_id IS NOT NULL`);
         console.log('  ✓ Help desk tables ready');
 
         // Add assigned_technician_id to maintenance_logs if not exists

@@ -22,6 +22,7 @@ const TICKET_FIELDS = [
     'trailer_id', 'site_id', 'trailer_unit', 'requester_user_id', 'requester_name', 'requester_email',
     'requester_phone', 'assignee_id', 'maintenance_log_id', 'awaiting_reply', 'customer_unread',
     'created_by', 'first_response_at', 'resolved_at', 'updated_at',
+    'external_source', 'external_id', 'external_url',
 ];
 
 export async function insertTicket(t) {
@@ -53,11 +54,14 @@ export async function listTickets({ resolvedSince = Date.now() - 60 * 86400000, 
     return result.rows;
 }
 
-// What a customer may see: requests they raised, and requests raised for them on their sites
+// What a customer may see: requests they raised, and requests raised for them on their sites.
+// Requests imported from another help desk are left out: whoever raised those (a monitoring
+// partner, say) is not necessarily the site's customer.
 export async function listTicketsForCustomer(userId, jobSiteIds = []) {
     if (!pool) return [];
     const result = await pool.query(
-        `${SELECT} WHERE t.requester_user_id = $1 OR (t.customer_visible AND t.job_site_id = ANY($2::int[]))
+        `${SELECT} WHERE t.requester_user_id = $1
+            OR (t.customer_visible AND t.external_source IS NULL AND t.job_site_id = ANY($2::int[]))
          ORDER BY (t.status = 'resolved'), t.updated_at DESC LIMIT 200`,
         [userId, jobSiteIds]
     );
@@ -79,11 +83,14 @@ export async function updateTicket(id, patch) {
 export async function insertTicketMessage(ticketId, m) {
     if (!pool) return null;
     const result = await pool.query(
-        `INSERT INTO ticket_messages (ticket_id, author_user_id, author_name, author_role, body, internal, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-        [ticketId, m.author_user_id ?? null, m.author_name || null, m.author_role || 'staff', m.body, !!m.internal, m.created_at || Date.now()]
+        `INSERT INTO ticket_messages (ticket_id, author_user_id, author_name, author_role, body, internal, created_at, external_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (ticket_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
+         RETURNING *`,
+        [ticketId, m.author_user_id ?? null, m.author_name || null, m.author_role || 'staff', m.body, !!m.internal, m.created_at || Date.now(), m.external_id ?? null]
     );
-    return result.rows[0];
+    // An imported message that is already here comes back as null
+    return result.rows[0] || null;
 }
 
 export async function getTicketMessages(ticketId, { publicOnly = false } = {}) {
@@ -109,6 +116,32 @@ export async function getTicketCounts(userId) {
         [userId ?? -1]
     );
     return result.rows[0] || empty;
+}
+
+// Requests that came from another system, with what is needed to add to them safely:
+// which of its messages are already here, and whether anyone has worked the request in OMNI
+export async function getExternalTickets(source) {
+    if (!pool) return [];
+    const result = await pool.query(
+        `SELECT t.*,
+                (SELECT array_agg(m.external_id) FROM ticket_messages m WHERE m.ticket_id = t.id AND m.external_id IS NOT NULL) AS message_external_ids,
+                (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id = t.id AND m.external_id IS NULL)::int AS native_messages
+           FROM tickets t WHERE t.external_source = $1`,
+        [source]
+    );
+    return result.rows;
+}
+
+// Requests a person copied over from Odoo by hand, recognised by the note they left
+export async function findHandMigratedTickets() {
+    if (!pool) return [];
+    const result = await pool.query(
+        `SELECT DISTINCT ON (t.id) t.id, t.updated_at, substring(m.body from 'Migrated from Odoo ticket #([0-9]+)') AS odoo_id
+           FROM tickets t JOIN ticket_messages m ON m.ticket_id = t.id
+          WHERE t.external_id IS NULL AND m.body ~ 'Migrated from Odoo ticket #[0-9]+'
+          ORDER BY t.id, m.id`
+    );
+    return result.rows;
 }
 
 // The people who work requests: active admins and technicians

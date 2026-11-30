@@ -4,13 +4,15 @@
 // Phase 1 is read-only on both sides: it shows where Odoo and
 // OMNI disagree and changes neither.
 // ============================================================
-import { ODOO_ENABLED, ODOO_URL, ODOO_SYNC_MINUTES, ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT } from '../config.js';
-import { getOdooRecords, getOdooRecordCounts, getOdooRuns } from '../db.js';
+import { ODOO_ENABLED, ODOO_URL, ODOO_SYNC_MINUTES, ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT, ODOO_IMPORT_TICKETS } from '../config.js';
+import { getOdooRecords, getOdooRecordCounts, getOdooRuns, getSetting, setSetting, getExternalTickets, insertAuditLog } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { buildTrailerBoard } from '../services/board.js';
 import { compareFleet, DIFF_TYPES } from '../services/odooCompare.js';
 import { isRentalLine, m2oId } from '../services/odooMap.js';
-import { runOdooSync, odooSyncRunning } from '../services/odooSync.js';
+import { runOdooSync, odooSyncRunning, TICKET_IMPORT_SETTING } from '../services/odooSync.js';
+import { importOdooTickets } from '../services/odooImport.js';
+import { ODOO_SOURCE } from '../services/odooTickets.js';
 
 export function registerOdooRoutes(app) {
 
@@ -18,7 +20,9 @@ export function registerOdooRoutes(app) {
 app.get('/api/odoo/status', async (req, res) => {
     try {
         if (!ODOO_ENABLED) return res.json({ enabled: false });
-        const [runs, records] = await Promise.all([getOdooRuns(8), getOdooRecordCounts()]);
+        const [runs, records, importSetting, imported] = await Promise.all([
+            getOdooRuns(8), getOdooRecordCounts(), getSetting(TICKET_IMPORT_SETTING, 'off'), getExternalTickets(ODOO_SOURCE),
+        ]);
         const finished = runs.filter(r => r.status !== 'running');
         res.json({
             enabled: true,
@@ -29,6 +33,13 @@ app.get('/api/odoo/status', async (req, res) => {
             last_ok: finished.find(r => r.status === 'ok') || null,
             runs: finished,
             records,
+            help_desk: {
+                available: ODOO_IMPORT_TICKETS,
+                importing: ODOO_IMPORT_TICKETS && importSetting === 'on',
+                open_in_odoo: records['helpdesk.ticket']?.present ?? 0,
+                in_omni: imported.length,
+                open_in_omni: imported.filter(t => t.status !== 'resolved').length,
+            },
         });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -69,6 +80,22 @@ app.get('/api/odoo/fleet-diff', async (req, res) => {
                 with_customer: rows.filter(r => r.customer).length,
             },
         });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Start or pause bringing Odoo's open tickets into the help desk. Starting imports
+// straight away from the last copy; after that every sync keeps them up to date.
+app.post('/api/odoo/helpdesk-import', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        if (!ODOO_ENABLED || !ODOO_IMPORT_TICKETS) return res.status(400).json({ error: 'The Odoo help desk import is not set up' });
+        const on = req.body?.on === true;
+        await setSetting(TICKET_IMPORT_SETTING, on ? 'on' : 'off');
+        const actor = req.user?.display_name || req.user?.username || 'someone';
+        insertAuditLog('settings', null, on ? 'odoo_ticket_import_started' : 'odoo_ticket_import_paused', {}, actor).catch(() => { });
+        const result = on ? await importOdooTickets() : null;
+        res.json({ importing: on, result });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

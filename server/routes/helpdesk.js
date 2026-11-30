@@ -42,7 +42,8 @@ async function customerSiteIds(req) {
 }
 
 function customerCanSee(ticket, userId, siteIds) {
-    return ticket.requester_user_id === userId || (ticket.customer_visible && siteIds.includes(ticket.job_site_id));
+    return ticket.requester_user_id === userId
+        || (ticket.customer_visible && !ticket.external_source && siteIds.includes(ticket.job_site_id));
 }
 
 function systemLine(ticketId, body, internal = true) {
