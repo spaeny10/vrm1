@@ -20,6 +20,11 @@ export function hasVrmData(snapshot) {
 // Daily energy tracker: siteId -> { [dateStr]: { yield_wh, consumed_wh, site_name } }
 // Keeps up to 14 days of data in memory
 // ============================================================
+// Temperatures are stored and judged in °C; people read them in °F
+export function fmtTempF(celsius) {
+    return `${Math.round(Number(celsius) * 9 / 5 + 32) || 0}°F`;
+}
+
 export function todayStr() {
     return new Date().toISOString().slice(0, 10); // YYYY-MM-DD
 }

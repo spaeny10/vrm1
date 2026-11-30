@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { fetchTrailerReport, fetchSiteReport, fetchFleetReportData } from '../api/vrm'
 import { Badge, Grade, KV, Empty, Loading, Icon } from '../ui'
-import { fmtDate, fmtDateTime, fmtAgo, fmtPct, fmtWatts, fmtKwh, fmtNum, toDate } from '../ui/format'
+import { fmtDate, fmtDateTime, fmtAgo, fmtPct, fmtWatts, fmtKwh, fmtNum, fmtTempF, toDate } from '../ui/format'
 import { chargeStateLabel, fmtWh, STALE_MS } from './trailer/telemetry'
 
 // ============================================================
@@ -186,7 +186,7 @@ function TrailerReport({ r }) {
                                 ['Battery charge', fmtPct(s.battery_soc, 1)],
                                 ['Battery voltage', num(s.battery_voltage, 1, ' V')],
                                 ['Battery current', num(s.battery_current, 1, ' A')],
-                                ['Battery temperature', num(s.battery_temp, 1, '°C')],
+                                ['Battery temperature', fmtTempF(s.battery_temp)],
                                 ['DC load', fmtWatts(s.dc_load_watts)],
                             ]}
                             right={[

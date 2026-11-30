@@ -5,7 +5,7 @@ import L from 'leaflet'
 import { useApiPolling } from '../hooks/useApiPolling'
 import { fetchBoardSites, fetchBoardTrailers, fetchMapSites } from '../api/vrm'
 import { Page, Chips, Dot, Badge, Loading, Empty, Icon } from '../ui'
-import { HEALTH, plural } from '../ui/format'
+import { HEALTH, plural, cToF as toF, fmtTempF as fmtTemp } from '../ui/format'
 import { cssVar } from '../ui/chart'
 
 // Where every job site is, and which ones need attention.
@@ -35,9 +35,6 @@ function weatherWord(code) {
     return hit ? hit[1] : null
 }
 // The API reports °C and km/h; the map shows °F and mph.
-const toF = (c) => c * 9 / 5 + 32
-// Whole degrees, and never "-0"
-const fmtTemp = (c) => `${Math.round(toF(c)) || 0}°F`
 function weatherShort(w) {
     if (!w || w.temperature == null) return null
     return [fmtTemp(w.temperature), weatherWord(w.weather_code)].filter(Boolean).join(' · ')

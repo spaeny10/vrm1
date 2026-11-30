@@ -7,7 +7,7 @@ import {
     fetchBoardTrailers, fetchDiagnostics, fetchAlarms, fetchSystemOverview, fetchFleetNetwork, fetchTrailerIntelligence,
 } from '../api/vrm'
 import { Page, Stats, Stat, Tabs, HealthBadge, Signal, Icon, Empty, Loading } from '../ui'
-import { fmtAgo, fmtDateTime, fmtKwh, fmtPct, fmtWatts, socTone } from '../ui/format'
+import { fmtAgo, fmtDateTime, fmtKwh, fmtPct, fmtTempF, fmtWatts, socTone } from '../ui/format'
 import ReportPanel from '../components/ReportPanel'
 import TrailerFormModal from '../components/TrailerFormModal'
 import { parseDiagnostics, plainDiagnosis, tempLabel, tempTone, STALE_MS, fmtMB } from '../components/trailer/telemetry'
@@ -163,7 +163,7 @@ export default function TrailerDetail() {
                     <Stat label="Solar today" value={yieldToday != null ? Number(yieldToday).toFixed(1) : '—'} unit={yieldToday != null ? 'kWh' : null}
                         hint={lastHint || (expected ? `of ${fmtKwh(expected)} expected` : null)} />
                     <Stat label="DC load" value={loadW != null ? fmtWatts(loadW) : '—'} hint={lastHint || (d.timeToGo ? `${d.timeToGo} to empty` : 'Cameras and router')} />
-                    <Stat label="Battery temp" value={temp != null ? `${Number(temp).toFixed(0)}°C` : '—'} tone={stale ? null : tempTone(temp)} hint={lastHint || tempLabel(temp)} />
+                    <Stat label="Battery temp" value={fmtTempF(temp)} tone={stale ? null : tempTone(temp)} hint={lastHint || tempLabel(temp)} />
                     <SignalStat device={device} rsrp={rsrp} bars={bars} />
                 </Stats>
             ) : (

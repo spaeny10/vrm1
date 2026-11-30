@@ -5,7 +5,7 @@ import {
 } from '../state.js';
 import { getSetting, getDailyEnergy, getMaintenanceStatsBySite } from '../db.js';
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './weather.js';
-import { hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer, findPepwaveByName, formatAge } from '../lib/util.js';
+import { fmtTempF, hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer, findPepwaveByName, formatAge } from '../lib/util.js';
 
 // Refresh the per-trailer maintenance stats used by computeHealthGrade.
 // Called after each VRM poll cycle (computeHealthGrade itself is sync).
@@ -411,7 +411,7 @@ export function computeTechStatus(siteId, alertsMap) {
 
     // Battery overheating (LiFePO4 charging is unsafe above ~45°C)
     if (snapshot.battery_temp != null && snapshot.battery_temp >= 45) {
-        reasons.push(`Battery hot: ${Number(snapshot.battery_temp).toFixed(0)}°C`);
+        reasons.push(`Battery hot: ${fmtTempF(snapshot.battery_temp)}`);
     }
 
     // Energy deficit streak >= 5 days — urgent only once the battery is
@@ -440,7 +440,7 @@ export function computeTechStatus(siteId, alertsMap) {
     }
 
     if (snapshot.battery_temp != null && snapshot.battery_temp >= 40) {
-        watchReasons.push(`Battery warm: ${Number(snapshot.battery_temp).toFixed(0)}°C`);
+        watchReasons.push(`Battery warm: ${fmtTempF(snapshot.battery_temp)}`);
     }
 
     // SOC declining > 2%/day (but not yet critical-imminent)

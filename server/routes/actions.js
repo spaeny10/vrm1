@@ -1,7 +1,7 @@
 import { acknowledgeAction as dbAcknowledgeAction, unacknowledgeAction as dbUnacknowledgeAction } from '../db.js';
 import { TRAILER_SPECS } from '../config.js';
 import { getAcknowledgedActions, getUpcomingMaintenance, getBillingPastCalloff, getBillingAtHeadquarters, getUnbilledDeployedTrailers, getDeliveredNotBilling, getGpsSuggestions } from '../db.js';
-import { hasVrmData, todayStr } from '../lib/util.js';
+import { fmtTempF, hasVrmData, todayStr } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
 import { computeAlerts } from '../services/alerts.js';
 import { isMonitored } from '../services/roster.js';
@@ -45,7 +45,7 @@ app.get('/api/action-queue', async (req, res) => {
                     key: `intel:temp:${siteId}`,
                     priority: 2,
                     category: 'intelligence',
-                    title: `Battery Temp Critical — ${snapshot.battery_temp}°C`,
+                    title: `Battery Temp Critical — ${fmtTempF(snapshot.battery_temp)}`,
                     subtitle: snapshot.site_name,
                     site_id: siteId,
                     site_name: snapshot.site_name,

@@ -78,6 +78,15 @@ export function fmtPct(v, digits = 0) {
     return `${Number(v).toFixed(digits)}%`
 }
 
+// Temperatures are stored and judged in °C and shown in °F
+export const cToF = (c) => Number(c) * 9 / 5 + 32
+export function fmtTempF(c, digits = 0) {
+    if (c == null || isNaN(Number(c))) return '—'
+    const f = cToF(c)
+    // never "-0"
+    return `${digits ? f.toFixed(digits) : (Math.round(f) || 0)}°F`
+}
+
 export function fmtKwh(v, digits = 1) {
     if (v == null || isNaN(Number(v))) return '—'
     return `${Number(v).toFixed(digits)} kWh`
