@@ -26,6 +26,9 @@ export const anthropic = process.env.ANTHROPIC_API_KEY
 
 // The model the assistant workflows write with (triage notes, reply drafts, reports)
 export const AI_MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
+// The model behind Ask the fleet, the trailer page's AI analysis and search answers: quick
+// questions a person is waiting on. Models are retired over time; set this to move without a deploy.
+export const AI_QUERY_MODEL = process.env.AI_QUERY_MODEL || 'claude-sonnet-5-5';
 
 // Odoo (customers, subscriptions, fleet status, help desk). OMNI reads it and
 // never writes to it. With no URL or key the integration is off entirely.

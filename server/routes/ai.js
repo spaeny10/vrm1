@@ -1,4 +1,4 @@
-import { TRAILER_SPECS, anthropic } from '../config.js';
+import { TRAILER_SPECS, anthropic, AI_QUERY_MODEL } from '../config.js';
 import { getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
 import { embedAlerts, embedJobSites, embedMaintenanceLogs, embedPepwaveDevices, embedSiteSnapshots, generateQueryEmbedding, isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { hasVrmData, todayStr } from '../lib/util.js';
@@ -8,6 +8,9 @@ import { computeTrailerIntelligence } from '../services/intelligence.js';
 import { dailyEnergy, dbAvailable, dbPool, gpsCache, pepwaveCache, pgvectorAvailable, snapshotCache } from '../state.js';
 import { getCachedWeather } from '../services/weather.js';
 import { answerQuestion, trendAndSky, CONTEXT_NOTES, SQL_RULES, ANSWER_RULES, RESPONSE_FORMAT } from '../services/askFleet.js';
+
+// The words of a reply, whatever other blocks the model sent with them
+const textOf = (msg) => (msg?.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
 
 // ============================================================
 // Natural Language Query (Claude-powered)
@@ -297,7 +300,7 @@ Be specific with numbers. Reference the hardware specs. Keep under 400 words.
 Respond in plain text with the section headers above.`;
 
         const msg = await anthropic.messages.create({
-            model: 'claude-sonnet-4-5-20250929',
+            model: AI_QUERY_MODEL,
             max_tokens: 1200,
             messages: [{ role: 'user', content: ctx.join('\n') }],
             system: systemPrompt,
@@ -307,7 +310,7 @@ Respond in plain text with the section headers above.`;
             success: true,
             site_id: siteId,
             site_name: snapshot.site_name,
-            analysis: msg.content[0].text,
+            analysis: textOf(msg),
             intelligence: intel,
             generated_at: new Date().toISOString(),
         });
@@ -384,7 +387,7 @@ app.post('/api/query', aiLimiter, async (req, res) => {
 
         const ask = async (system, userText, maxTokens) => {
             const msg = await anthropic.messages.create({
-                model: 'claude-sonnet-4-5-20250929',
+                model: AI_QUERY_MODEL,
                 max_tokens: maxTokens,
                 system,
                 messages: [{ role: 'user', content: userText }],
@@ -460,7 +463,7 @@ app.post('/api/search/semantic', async (req, res) => {
                 ).join('\n');
 
                 const msg = await anthropic.messages.create({
-                    model: 'claude-sonnet-4-5-20250929',
+                    model: AI_QUERY_MODEL,
                     max_tokens: 800,
                     messages: [{
                         role: 'user',
@@ -468,7 +471,7 @@ app.post('/api/search/semantic', async (req, res) => {
                     }],
                     system: 'You are a fleet data assistant. Provide clear answers about trailer fleet data based on semantic search results.',
                 });
-                answer = msg.content[0].text;
+                answer = textOf(msg);
             } catch (claudeErr) {
                 console.error('Claude synthesis failed:', claudeErr.message);
                 // Fall back to raw results
