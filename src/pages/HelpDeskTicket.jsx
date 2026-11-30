@@ -173,7 +173,8 @@ function TrailerNow({ ticket: t, now }) {
 
 function Composer({ ticket: t, onSent }) {
     const toast = useToast()
-    const [mode, setMode] = useState(t.customer_visible ? 'reply' : 'note')
+    // Notes are the default: a slip then stays inside the team instead of reaching the customer
+    const [mode, setMode] = useState('note')
     const [body, setBody] = useState('')
     const [then, setThen] = useState('')
     const [sending, setSending] = useState(false)
@@ -199,16 +200,16 @@ function Composer({ ticket: t, onSent }) {
     return (
         <form className="composer" onSubmit={send}>
             {t.customer_visible && (
-                <div><Seg value={mode} onChange={setMode} options={[{ key: 'reply', label: 'Reply to customer' }, { key: 'note', label: 'Internal note' }]} /></div>
+                <div><Seg value={mode} onChange={setMode} options={[{ key: 'note', label: 'Internal note' }, { key: 'reply', label: 'Reply to customer' }]} /></div>
             )}
             <textarea className="textarea" rows={4} value={body} onChange={e => setBody(e.target.value)} maxLength={4000}
                 placeholder={internal ? 'What you checked, what you found, what’s next…' : 'Write to the customer…'} />
             <div className="composer-foot">
                 <span className="hint">{hint}</span>
                 <select className="select" value={then} onChange={e => setThen(e.target.value)} aria-label="Status after sending">
-                    <option value="">Keep status</option>
-                    {t.customer_visible && t.status !== 'waiting' && <option value="waiting">Then wait on customer</option>}
-                    {t.status !== 'resolved' && <option value="resolved">Then resolve</option>}
+                    <option value="">Leave status as it is</option>
+                    {t.customer_visible && t.status !== 'waiting' && <option value="waiting">Then mark waiting on customer</option>}
+                    {t.status !== 'resolved' && <option value="resolved">Then mark resolved</option>}
                 </select>
                 <button className="btn primary" disabled={sending || !body.trim()}>{sending ? 'Sending…' : internal ? 'Add note' : 'Send reply'}</button>
             </div>
