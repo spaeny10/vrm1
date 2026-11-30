@@ -6,6 +6,7 @@ import { useAuth } from '../components/AuthProvider'
 import { useToast } from '../components/ToastProvider'
 import { Page, Card, Stats, Stat, Chips, Seg, Badge, Empty, AllClear, Loading, Icon, KV } from '../ui'
 import CustomersPanel from '../components/odoo/CustomersPanel'
+import JobNamesPanel from '../components/odoo/JobNamesPanel'
 import LinksPanel from '../components/odoo/LinksPanel'
 import { useWorkspace } from '../components/WorkspaceProvider'
 import { fmtAgo, fmtDateTime, plural } from '../ui/format'
@@ -151,6 +152,7 @@ export default function OdooSyncPage() {
                                 ...(showMoney ? [{ key: 'prices', label: `Subscriptions and prices${linksTodo ? ` (${linksTodo})` : ''}` }] : []),
                             ]} /></div>
                             {view === 'customers' && <CustomersPanel plan={plan?.enabled ? plan : null} canApply={canSync} onChanged={() => Promise.all([refetchPlan(), refetchDiff(), refetchStatus()])} />}
+                            {view === 'customers' && <JobNamesPanel canApply={canSync} />}
                             {view === 'prices' && <LinksPanel review={links?.enabled ? links : null} canApply={canSync} onChanged={() => Promise.all([refetchLinks(), refetchDiff(), refetchPlan()])} />}
                             {view === 'fleet' && <div>
                                 <div className="toolbar"><Chips value={filter} onChange={setFilter} options={chipOptions} /></div>

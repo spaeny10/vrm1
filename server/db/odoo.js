@@ -154,6 +154,15 @@ export async function setSiteCompanyIfEmpty(siteId, companyId) {
 }
 
 // ---------- subscriptions and rentals ----------
+// The job name Odoo has for a site (null clears it). Returns what it was before.
+export async function setSiteOdooJob(siteId, jobName, orderName) {
+    if (!pool) return null;
+    const before = await pool.query(`SELECT odoo_job_name, odoo_order_name FROM job_sites WHERE id = $1`, [siteId]);
+    if (!before.rows[0]) return null;
+    await pool.query(`UPDATE job_sites SET odoo_job_name = $2, odoo_order_name = $3 WHERE id = $1`, [siteId, jobName || null, orderName || null]);
+    return before.rows[0];
+}
+
 export async function getOdooLinks() {
     if (!pool) return [];
     return (await pool.query('SELECT * FROM odoo_trailer_links')).rows;

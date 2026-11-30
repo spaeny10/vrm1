@@ -183,6 +183,17 @@ app.put('/api/tickets/:id', staffOnly, async (req, res) => {
             if (!subject) return res.status(400).json({ error: 'The subject can’t be empty' });
             patch.subject = subject;
         }
+        // Put the request on a site, move it, or take the site off
+        if (b.job_site_id !== undefined) {
+            const next = b.job_site_id === null || b.job_site_id === '' ? null : parseInt(b.job_site_id);
+            if (next !== (ticket.job_site_id ?? null)) {
+                const site = next == null ? null : await getJobSite(next);
+                if (next != null && !site) return res.status(400).json({ error: 'Site not found' });
+                patch.job_site_id = next;
+                if (site?.company_id) patch.company_id = site.company_id;
+                lines.push([site ? `${actor} set the site to ${site.name}` : `${actor} took the site off this request`, true]);
+            }
+        }
 
         const updated = await updateTicket(ticket.id, patch);
         for (const [body, internal] of lines) await systemLine(ticket.id, body, internal || !ticket.customer_visible);

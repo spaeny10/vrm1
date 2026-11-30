@@ -4,7 +4,7 @@
 import { pool } from './core.js';
 
 const SELECT = `
-    SELECT t.*, js.name AS job_site_name, c.name AS company_name, u.display_name AS assignee_name,
+    SELECT t.*, js.name AS job_site_name, js.odoo_job_name AS job_site_job, c.name AS company_name, u.display_name AS assignee_name,
            (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id = t.id)::int AS message_count,
            (SELECT m.body FROM ticket_messages m
              WHERE m.ticket_id = t.id AND NOT m.internal AND m.author_role <> 'system'
@@ -145,6 +145,21 @@ export async function getTicketRefs({ since = 0, openOnly = false } = {}) {
           WHERE (t.trailer_id IS NOT NULL OR t.site_id IS NOT NULL OR t.trailer_unit IS NOT NULL)
             AND (t.status <> 'resolved' ${openOnly ? '' : 'OR t.created_at >= $1 OR t.resolved_at >= $1'})`,
         openOnly ? [] : [since]
+    );
+    return result.rows;
+}
+
+// Open requests nobody has tied to a trailer or a site, with the marks earlier runs left.
+// Only requests the site's customer could never see in the portal: imported ones, and internal ones.
+export async function getUnplacedTickets() {
+    if (!pool) return [];
+    const result = await pool.query(
+        `SELECT t.id, t.subject, t.company_id, t.updated_at,
+                (SELECT array_agg(m.external_id) FROM ticket_messages m WHERE m.ticket_id = t.id AND m.external_id IS NOT NULL) AS marks
+           FROM tickets t
+          WHERE t.status <> 'resolved' AND t.job_site_id IS NULL AND t.trailer_id IS NULL AND t.site_id IS NULL AND t.trailer_unit IS NULL
+            AND (t.external_source IS NOT NULL OR NOT t.customer_visible)
+          ORDER BY t.id`
     );
     return result.rows;
 }

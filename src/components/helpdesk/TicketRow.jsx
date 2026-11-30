@@ -14,7 +14,7 @@ export function ticketTone(t) {
 export default function TicketRow({ t }) {
     const st = TICKET_STATUS[t.status] || TICKET_STATUS.open
     const open = t.status !== 'resolved'
-    const where = [t.trailer_unit, t.job_site_name, t.company_name].filter(Boolean).join(' · ')
+    const where = [t.trailer_unit, t.job_site_job ? `${t.job_site_name} (${t.job_site_job})` : t.job_site_name, t.company_name].filter(Boolean).join(' · ')
     const who = t.requester_name ? `${t.requester_name} · opened ${fmtAgo(t.created_at)}`
         : `Opened by ${t.created_by || 'our team'} ${fmtAgo(t.created_at)}`
     return (

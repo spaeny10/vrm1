@@ -10,7 +10,7 @@
         "preview": "vite preview",
         "demo:sim": "node scripts/demo/simulator.js",
         "demo:seed": "node scripts/demo/seed.js",
-        "test": "node --test --experimental-test-module-mocks server/services/roster.test.js server/services/board.test.js server/services/alerts.test.js server/services/helpdesk.test.js server/services/weather.test.js server/services/odooMap.test.js server/services/odooCompare.test.js server/services/odooTickets.test.js server/services/odooCustomers.test.js server/services/odooMatch.test.js server/services/billing.test.js server/services/autoRequests.test.js server/services/askFleet.test.js server/services/outlook.test.js"
+        "test": "node --test --experimental-test-module-mocks server/services/roster.test.js server/services/board.test.js server/services/alerts.test.js server/services/helpdesk.test.js server/services/weather.test.js server/services/odooMap.test.js server/services/odooCompare.test.js server/services/odooTickets.test.js server/services/odooCustomers.test.js server/services/odooMatch.test.js server/services/billing.test.js server/services/autoRequests.test.js server/services/askFleet.test.js server/services/outlook.test.js server/services/odooJobs.test.js"
     },
     "dependencies": {
         "@anthropic-ai/sdk": "^0.78.0",

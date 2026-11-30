@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useApiPolling } from '../hooks/useApiPolling'
 import { useAuth } from '../components/AuthProvider'
 import { useToast } from '../components/ToastProvider'
-import { apiGet, apiPost, apiPut } from '../api/vrm'
+import { apiGet, apiPost, apiPut, fetchBoardSites } from '../api/vrm'
 import { Page, Card, Badge, HealthBadge, Soc, Signal, Seg, Field, Modal, KV, Empty, Loading, Icon } from '../ui'
 import { TICKET_STATUS, fmtAgo, fmtDate, fmtDateTime, fmtKwh } from '../ui/format'
 import Thread from '../components/helpdesk/Thread'
@@ -20,11 +20,13 @@ export default function HelpDeskTicket() {
     const fetchFn = useCallback(() => apiGet(`/tickets/${id}`), [id])
     const { data, loading, error, refetch } = useApiPolling(fetchFn, 30000)
     const [staff, setStaff] = useState([])
+    const [sites, setSites] = useState([])
     const [busy, setBusy] = useState(false)
     const [scheduling, setScheduling] = useState(false)
     const [triaging, setTriaging] = useState(false)
 
     useEffect(() => { apiGet('/tickets/staff').then(d => setStaff(d.staff || [])).catch(() => { }) }, [])
+    useEffect(() => { fetchBoardSites().then(d => setSites((d.sites || []).filter(s => !s.is_hq))).catch(() => { }) }, [])
 
     if (loading && !data) return <Loading label="Loading request…" />
     if (!data?.ticket) {
@@ -59,7 +61,7 @@ export default function HelpDeskTicket() {
     }
 
     const lastCustomer = [...messages].reverse().find(m => m.author_role === 'customer')
-    const where = [t.trailer_unit, t.job_site_name, t.company_name].filter(Boolean).join(' · ')
+    const where = [t.trailer_unit, t.job_site_job ? `${t.job_site_name} (${t.job_site_job})` : t.job_site_name, t.company_name].filter(Boolean).join(' · ')
 
     return (
         <Page
@@ -117,11 +119,19 @@ export default function HelpDeskTicket() {
                                     </select>
                                 </Field>
                             </div>
+                            <Field label="Site">
+                                <select className="select" value={t.job_site_id ?? ''} disabled={!canEdit || busy} onChange={e => change({ job_site_id: e.target.value === '' ? null : Number(e.target.value) })}>
+                                    <option value="">No site</option>
+                                    {t.job_site_id != null && !sites.some(s => s.id === t.job_site_id) && <option value={t.job_site_id}>{t.job_site_name}</option>}
+                                    {sites.map(s => <option key={s.id} value={s.id}>{s.name}{s.job ? ` · ${s.job}` : s.customer ? ` · ${s.customer.name}` : ''}</option>)}
+                                </select>
+                            </Field>
                             <KV items={[
                                 ['Reported by', t.requester_name || (t.customer_visible ? 'Customer' : 'Our team')],
                                 t.requester_phone && ['Phone', <a className="link" href={`tel:${t.requester_phone}`}>{t.requester_phone}</a>],
                                 t.requester_email && ['Email', <a className="link" href={`mailto:${t.requester_email}`}>{t.requester_email}</a>],
-                                t.job_site_id && ['Site', <Link className="link" to={`/site/${t.job_site_id}`}>{t.job_site_name}</Link>],
+                                t.job_site_id && ['Site page', <Link className="link" to={`/site/${t.job_site_id}`}>{t.job_site_name}</Link>],
+                                t.job_site_job && ['Job', t.job_site_job],
                                 t.company_name && ['Customer', t.company_name],
                                 ['Opened', fmtDateTime(t.created_at)],
                                 ['First reply', t.first_response_at ? fmtDateTime(t.first_response_at) : t.customer_visible ? 'Not yet' : '—'],

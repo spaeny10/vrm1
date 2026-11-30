@@ -899,6 +899,9 @@ export async function applySchema(client) {
         await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_odoo ON contacts(odoo_partner_id) WHERE odoo_partner_id IS NOT NULL`);
         await client.query(`ALTER TABLE trailers ADD COLUMN IF NOT EXISTS odoo_vehicle_id INTEGER`);
         await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_trailers_odoo ON trailers(odoo_vehicle_id) WHERE odoo_vehicle_id IS NOT NULL`);
+        // What the customer calls the site: the Customer Reference of its Odoo subscription
+        await client.query(`ALTER TABLE job_sites ADD COLUMN IF NOT EXISTS odoo_job_name TEXT`);
+        await client.query(`ALTER TABLE job_sites ADD COLUMN IF NOT EXISTS odoo_order_name TEXT`);
         // Rentals priced from Odoo carry the subscription they came from and Odoo's billing
         // cycle. odoo_trailer_links holds what a person decided for each trailer.
         await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS rate_cycle TEXT`);

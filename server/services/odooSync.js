@@ -16,6 +16,7 @@ import { searchReadAll, readByIds, OdooAuthError } from './odooClient.js';
 import { m2oId } from './odooMap.js';
 import { importOdooTickets } from './odooImport.js';
 import { buildCustomerPlan, applyCustomerPlan, needsReview } from './odooApply.js';
+import { buildJobPlan, applyJobPlan, JOB_NAMES_SETTING } from './odooJobSync.js';
 
 const VEHICLE_FIELDS = ['name', 'license_plate', 'vin_sn', 'driver_id', 'model_id', 'state_id', 'location', 'active', 'write_date'];
 const ORDER_FIELDS = ['name', 'partner_id', 'partner_shipping_id', 'plan_id', 'subscription_state', 'start_date', 'next_invoice_date', 'end_date', 'client_order_ref', 'write_date'];
@@ -167,6 +168,18 @@ export async function runOdooSync({ trigger = 'schedule' } = {}) {
                     for (const e of counts.help_desk.errors) errors.push({ step: `ticket ${e.odoo_id}`, message: e.message });
                 });
             }
+        }
+
+        // Job names: each site takes the name its subscription's Customer Reference gives it, and open
+        // requests that name a job go on that job's site. After the import, so new requests are placed too.
+        if (complete && (await getSetting(JOB_NAMES_SETTING, 'off')) === 'on') {
+            await step('job names', async () => {
+                const plan = await buildJobPlan();
+                if (plan.pending.total === 0) { counts.job_names = { applied: false, pending: 0 }; return; }
+                const done = await applyJobPlan(plan);
+                counts.job_names = { applied: true, ...done };
+                for (const e of done.errors) errors.push(e);
+            });
         }
     } finally {
         const held = Object.values(counts).some(c => c?.held);

@@ -90,6 +90,21 @@ export async function trailerEvidence(row, { excludeTicketId } = {}) {
     return lines.join('\n');
 }
 
+// A request about a site rather than one trailer: every trailer there in a line, and the troubled ones in full
+async function siteEvidence(ticket, rows, excludeTicketId) {
+    const here = rows.filter(r => r.site?.id === ticket.job_site_id);
+    const head = `SITE ${ticket.job_site_name}${ticket.job_site_job ? ` (the customer calls it "${ticket.job_site_job}")` : ''}. Customer: ${ticket.company_name || 'none'}. This request is about the site, not one named trailer.`;
+    if (!here.length) return `${head}\nOMNI has no trailers on this site right now, so there is no telemetry to go on.`;
+    const line = (r) => `- ${r.unit}: ${r.health}${r.diagnosis ? ` (${r.diagnosis})` : ''}; battery ${r.soc != null ? `${num(r.soc)}%` : 'unknown'}; router ${r.has_router ? (r.online ? 'online' : 'offline') : 'none on record'}; last data ${r.last_seen ? ago(r.last_seen) : 'never'}`;
+    const troubled = here.filter(r => r.health === 'offline' || r.health === 'attention').slice(0, 2);
+    const detail = await Promise.all(troubled.map(r => trailerEvidence(r, { excludeTicketId })));
+    return [
+        head, `Trailers on this site (${here.length}):`, ...here.map(line), '',
+        ...(detail.length ? ['The ones with a problem, in detail:', ...detail] : ['None of them is offline or flagged for attention.']),
+    ].join('\n');
+}
+const evidenceFor = (ticket, row, rows) => (!row && ticket.job_site_id ? siteEvidence(ticket, rows, ticket.id) : trailerEvidence(row, { excludeTicketId: ticket.id }));
+
 function threadText(messages, { limit = 12 } = {}) {
     return messages.filter(m => m.author_role !== 'system').slice(-limit)
         .map(m => `[${when(m.created_at)}] ${m.author_role === 'customer' ? 'CUSTOMER' : m.internal ? 'TEAM NOTE (internal)' : 'TEAM REPLY (sent to customer)'} ${m.author_name || ''}: ${m.body.slice(0, 900)}`)
@@ -115,7 +130,7 @@ export async function triageTicket(ticketId) {
     if (!ticket) throw new Error('Request not found');
     const [rows, messages] = await Promise.all([buildTrailerBoard(), getTicketMessages(ticketId)]);
     const row = findTrailerRow(rows, ticket);
-    const evidence = await trailerEvidence(row, { excludeTicketId: ticketId });
+    const evidence = await evidenceFor(ticket, row, rows);
     const body = await write({
         system: TRIAGE_SYSTEM,
         user: `REQUEST #${ticket.id}: ${ticket.subject}\nOpened ${when(ticket.created_at)} Central by ${ticket.requester_name || ticket.created_by || 'the team'}.\n\nCONVERSATION\n${threadText(messages)}\n\nEVIDENCE\n${evidence}`,
@@ -147,10 +162,10 @@ export async function draftReply(ticketId, techName) {
     if (!ticket.customer_visible) throw new Error('This request is internal, so there is no customer to reply to');
     const [rows, messages] = await Promise.all([buildTrailerBoard(), getTicketMessages(ticketId)]);
     const row = findTrailerRow(rows, ticket);
-    const evidence = await trailerEvidence(row, { excludeTicketId: ticketId });
+    const evidence = await evidenceFor(ticket, row, rows);
     return write({
         system: REPLY_SYSTEM,
-        user: `REQUEST #${ticket.id}: ${ticket.subject}\nCustomer: ${ticket.requester_name || 'unknown'}${ticket.company_name ? ` (${ticket.company_name})` : ''}. Site: ${ticket.job_site_name || 'not set'}.\nTechnician sending the reply: ${techName || 'BIGView support'}.\n\nCONVERSATION (oldest first)\n${threadText(messages, { limit: 16 })}\n\nTELEMETRY\n${evidence}\n\nWrite the reply.`,
+        user: `REQUEST #${ticket.id}: ${ticket.subject}\nCustomer: ${ticket.requester_name || 'unknown'}${ticket.company_name ? ` (${ticket.company_name})` : ''}. Site: ${ticket.job_site_name || 'not set'}${ticket.job_site_job ? ` (the customer calls it "${ticket.job_site_job}")` : ''}.\nTechnician sending the reply: ${techName || 'BIGView support'}.\n\nCONVERSATION (oldest first)\n${threadText(messages, { limit: 16 })}\n\nTELEMETRY\n${evidence}\n\nWrite the reply.`,
         maxTokens: 6000,
     });
 }

@@ -38,14 +38,14 @@ export default function SitesPage() {
             if (filter === 'issues' && !(s.worst === 'attention' || s.worst === 'offline')) return false
             if (filter === 'active' && !(s.trailers > 0 && !s.is_hq)) return false
             if (filter === 'empty' && s.trailers !== 0) return false
-            return !term || [s.name, s.customer?.name, s.address, s.uid].some(v => v && v.toLowerCase().includes(term))
+            return !term || [s.name, s.job, s.customer?.name, s.address, s.uid].some(v => v && v.toLowerCase().includes(term))
         })
     }, [sites, q, filter])
 
     const columns = [
         {
             key: 'name', label: 'Site', sort: s => s.name,
-            render: s => <div><span className="primary">{s.name}</span>{s.is_hq && <Badge tone="info">HQ</Badge>}<div className="sub">{s.customer?.name || (s.is_hq ? 'Big View yard' : 'No customer')}</div></div>
+            render: s => <div><span className="primary">{s.name}</span>{s.is_hq && <Badge tone="info">HQ</Badge>}<div className="sub">{s.job ? <>{s.job} · </> : null}{s.customer?.name || (s.is_hq ? 'Big View yard' : 'No customer')}</div></div>
         },
         {
             key: 'health', label: 'Health', sort: s => ['offline', 'attention', 'watch', 'good', 'empty'].indexOf(s.worst),

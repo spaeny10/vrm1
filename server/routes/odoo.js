@@ -16,6 +16,7 @@ import { buildCustomerPlan, applyCustomerPlan } from '../services/odooApply.js';
 import { buildLinkReview, confirmLinks, markNoSubscription, unlinkTrailer, acceptPrice, subscriptionTotals } from '../services/odooLinks.js';
 import { importOdooTickets } from '../services/odooImport.js';
 import { ODOO_SOURCE } from '../services/odooTickets.js';
+import { buildJobPlan, applyJobPlan, JOB_NAMES_SETTING } from '../services/odooJobSync.js';
 
 export function registerOdooRoutes(app) {
 
@@ -109,6 +110,33 @@ app.post('/api/odoo/customers-apply', requireRole('admin', 'technician'), async 
         insertAuditLog('settings', null, on ? 'odoo_customer_sync_started' : 'odoo_customer_sync_paused', {}, actor).catch(() => { });
         if (!on) return res.json({ following: false, result: null });
         const result = await applyCustomerPlan(await buildCustomerPlan(), { actor: `odoo-sync (${actor})` });
+        res.json({ following: true, result });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Job names: which Odoo job each site is (from the subscription's Customer Reference), and the
+// open requests that would be put on a site because their subject names its job.
+app.get('/api/odoo/jobs', async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.json({ enabled: false });
+        const plan = await buildJobPlan();
+        res.json({ enabled: true, following: (await getSetting(JOB_NAMES_SETTING, 'off')) === 'on', ...plan });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/odoo/jobs/apply', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.status(400).json({ error: 'Odoo is not set up' });
+        const on = req.body?.on !== false;
+        const actor = req.user?.display_name || req.user?.username || 'someone';
+        await setSetting(JOB_NAMES_SETTING, on ? 'on' : 'off');
+        insertAuditLog('settings', null, on ? 'odoo_job_names_started' : 'odoo_job_names_paused', {}, actor).catch(() => { });
+        if (!on) return res.json({ following: false, result: null });
+        const result = await applyJobPlan(await buildJobPlan(), { actor: `odoo-sync (${actor})` });
         res.json({ following: true, result });
     } catch (err) {
         res.status(500).json({ error: err.message });

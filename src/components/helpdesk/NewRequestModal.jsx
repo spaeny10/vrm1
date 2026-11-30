@@ -76,7 +76,7 @@ export default function NewRequestModal({ initial = {}, onClose, onCreated }) {
                     <Field label="Site">
                         <select className="select" value={siteId} onChange={set('job_site_id')} disabled={!!(picked?.site && !picked.site.is_hq)}>
                             <option value="">No site</option>
-                            {sites.map(s => <option key={s.id} value={s.id}>{s.name}{s.customer ? ` — ${s.customer.name}` : ''}</option>)}
+                            {sites.map(s => <option key={s.id} value={s.id}>{s.name}{s.job ? ` · ${s.job}` : ''}{s.customer ? ` — ${s.customer.name}` : ''}</option>)}
                         </select>
                     </Field>
                 </div>
