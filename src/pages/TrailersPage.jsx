@@ -5,6 +5,7 @@ import { useAuth } from '../components/AuthProvider'
 import { useWorkspace } from '../components/WorkspaceProvider'
 import { fetchBoardTrailers } from '../api/vrm'
 import { Page, Card, DataTable, Chips, Search, HealthBadge, Badge, Soc, Signal, Grade, Loading, Icon, Empty } from '../ui'
+import RequestBadge from '../components/helpdesk/RequestBadge'
 import { HEALTH, fmtAgo, fmtKwh, fmtDate, plural } from '../ui/format'
 import RecordsToFix from '../components/RecordsToFix'
 import { RentalStatusBadge, TrailerStatusBadge } from '../components/RentalLifecycle'
@@ -92,7 +93,7 @@ export default function TrailersPage() {
         { key: 'unit', label: 'Trailer', sort: r => r.unit, render: r => <span className="primary">{r.unit}</span> },
         {
             key: 'health', label: 'Health', sort: r => HEALTH_SORT.indexOf(r.health),
-            render: r => <div><HealthBadge health={r.health} />{r.diagnosis && r.health !== 'good' && <div className="sub" style={{ marginTop: 4, maxWidth: 360, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
+            render: r => <div><HealthBadge health={r.health} /><RequestBadge request={r.request} link />{r.diagnosis && r.health !== 'good' && <div className="sub" style={{ marginTop: 4, maxWidth: 360, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
         },
         { key: 'soc', label: 'Battery', sort: r => r.soc, render: r => <Soc value={r.soc} /> },
         {
@@ -120,7 +121,7 @@ export default function TrailersPage() {
             // In the yard the question isn't health, it's whether the unit can ship
             key: 'health', label: 'Condition', sort: r => HEALTH_SORT.indexOf(r.health) + (r.yard?.ready ? 0.5 : 0),
             render: r => r.in_service
-                ? <div><HealthBadge health={r.health} />{r.diagnosis && r.health !== 'good' && <div className="sub" style={{ marginTop: 4, maxWidth: 300, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
+                ? <div><HealthBadge health={r.health} /><RequestBadge request={r.request} link />{r.diagnosis && r.health !== 'good' && <div className="sub" style={{ marginTop: 4, maxWidth: 300, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
                 : <div><Badge tone={r.yard?.ready ? 'ok' : 'off'} dot>{r.yard?.ready ? 'Ready to deploy' : 'Not ready'}</Badge>{!r.yard?.ready && r.diagnosis && <div className="sub" style={{ marginTop: 4, maxWidth: 300, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
         },
         { key: 'seen', label: 'Last data', align: 'r', sort: r => -(r.last_seen || 0), render: r => <span className="faint">{fmtAgo(r.last_seen)}</span> },

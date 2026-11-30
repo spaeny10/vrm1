@@ -137,7 +137,8 @@ export default function TrailerDetail() {
             actions={<>
                 {isVrm && <button className="btn" onClick={() => setShowReport(true)}><Icon name="doc" />Report</button>}
                 {isVrm && <button className="btn" onClick={() => setShowAi(true)}><Icon name="sparkle" />AI analysis</button>}
-                {canEdit && row && (
+                {row?.request && <Link className="btn" to={`/helpdesk/${row.request.id}`}><Icon name="inbox" />Request #{row.request.id}{row.request.count > 1 ? ` (+${row.request.count - 1})` : ''}</Link>}
+                {canEdit && row && !row.request && (
                     <Link className="btn" to={`/helpdesk?new=1&by=team&trailer=${encodeURIComponent(row.site_id ?? row.key)}${row.health !== 'good' && row.health !== 'inactive' && findings.length ? `&subject=${encodeURIComponent(findings[0])}` : ''}`}>
                         <Icon name="inbox" />Open a request
                     </Link>

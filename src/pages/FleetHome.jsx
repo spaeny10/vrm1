@@ -5,6 +5,7 @@ import { useToast } from '../components/ToastProvider'
 import { useAuth } from '../components/AuthProvider'
 import { fetchBoardTrailers, fetchRentals, fetchActionQueue, approveGpsChange, rejectGpsChange, apiGet } from '../api/vrm'
 import { Page, Card, Stats, Stat, Dot, Badge, HealthBadge, AllClear, Loading, Icon } from '../ui'
+import RequestBadge from '../components/helpdesk/RequestBadge'
 import { HEALTH, fmtDate, fmtDateShort, daysSince, plural } from '../ui/format'
 import { RentalActionButtons, useRentalEventFlow } from '../components/RentalLifecycle'
 
@@ -148,7 +149,7 @@ export default function FleetHome() {
                             <Link key={r.key} to={r.site_id != null ? `/trailer/${r.site_id}` : '/trailers'} className="list-row">
                                 <Dot tone={HEALTH[r.health]?.tone} />
                                 <div className="main">
-                                    <div className="title">{r.unit} <HealthBadge health={r.health} /></div>
+                                    <div className="title">{r.unit} <HealthBadge health={r.health} /><RequestBadge request={r.request} /></div>
                                     <div className="desc">{r.diagnosis}</div>
                                 </div>
                                 <div className="side">{r.site?.name || 'Unassigned'}<br />{r.customer?.name}</div>

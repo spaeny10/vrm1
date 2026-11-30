@@ -40,6 +40,13 @@ export const ODOO_IMPORT_TICKETS = process.env.ODOO_IMPORT_TICKETS !== 'false' &
 // Messages from these email domains are ours; anyone else writing on a ticket is a customer
 export const ODOO_STAFF_DOMAINS = (process.env.ODOO_STAFF_DOMAINS || 'bigview.ai,jetstreamsys.com').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
 
+// Help desk: open a request automatically when a trailer in service goes offline.
+// It must have been quiet for MIN minutes (so a blip is ignored) and for no more than MAX
+// days (a trailer that was already offline long before is left for a person).
+export const AUTO_OFFLINE_REQUESTS = process.env.AUTO_OFFLINE_REQUESTS !== 'false';
+export const AUTO_OFFLINE_MIN_MINUTES = Math.max(5, parseInt(process.env.AUTO_OFFLINE_MIN_MINUTES) || 30);
+export const AUTO_OFFLINE_MAX_DAYS = Math.max(1, parseInt(process.env.AUTO_OFFLINE_MAX_DAYS) || 7);
+
 // JWT Authentication
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
     console.error('FATAL: JWT_SECRET environment variable is required in production');

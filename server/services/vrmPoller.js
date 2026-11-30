@@ -10,6 +10,7 @@ import { insertSnapshot, pruneOldData, upsertTrailerAssignment } from '../db.js'
 import { isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { updateDailyEnergy } from './energy.js';
 import { fetchSolarIrradiance } from './weather.js';
+import { syncOfflineRequests } from './autoRequests.js';
 import { computeAlerts, persistAlertHistory, refreshTrailerJobSiteMap } from './alerts.js';
 import { generateEmbeddingsAsync } from './embeddingsJob.js';
 import { computeYesterdayMetrics } from './analyticsJobs.js';
@@ -212,6 +213,8 @@ export async function pollAllSites() {
             try { await refreshMaintStatsCache(); } catch (e) { /* ignore */ }
             // One roster for everything that follows; repair the registry when the picture is complete
             try { await reconcileRegistry(); } catch (e) { console.warn('  Registry reconcile failed:', e.message); }
+            // Help desk: open, reopen or close requests for trailers that went offline or came back
+            syncOfflineRequests().catch(err => console.error('  Offline requests failed:', err.message));
         }
 
         const currentAlerts = computeAlerts();

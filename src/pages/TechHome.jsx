@@ -6,6 +6,7 @@ import { Page, Card, Stats, Stat, Dot, HealthBadge, Soc, Signal, AllClear, Loadi
 import { HEALTH, fmtAgo, fmtKwh, fmtPct, plural } from '../ui/format'
 import RecordsToFix from '../components/RecordsToFix'
 import TicketRow from '../components/helpdesk/TicketRow'
+import RequestBadge from '../components/helpdesk/RequestBadge'
 
 // Tech workspace home: which trailers in service need remote attention, and why.
 // Units in the yard are counted apart: being off there is not an outage.
@@ -135,7 +136,7 @@ function TrailerList({ rows }) {
                 <Link key={r.key} to={r.site_id != null ? `/trailer/${r.site_id}` : '/trailers?health=unknown'} className="list-row">
                     <Dot tone={HEALTH[r.health]?.tone} pulse={r.health === 'attention'} />
                     <div className="main">
-                        <div className="title">{r.unit} <HealthBadge health={r.health} /></div>
+                        <div className="title">{r.unit} <HealthBadge health={r.health} /><RequestBadge request={r.request} /></div>
                         <div className="desc">{r.diagnosis || '—'}</div>
                         <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>
                             {[r.site?.name, r.customer?.name].filter(Boolean).join(' · ') || 'No site'}

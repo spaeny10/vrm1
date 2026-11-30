@@ -25,6 +25,7 @@ export default function TicketRow({ t }) {
                     {t.subject}
                     {t.awaiting_reply && open && <Badge tone="crit">Needs a reply</Badge>}
                     {t.priority === 'urgent' && open && <Badge tone="warn">Urgent</Badge>}
+                    {t.source === 'auto' && <Badge tone="plain">Automatic</Badge>}
                 </div>
                 <div className="desc">{where || 'No trailer or site'}</div>
                 <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>{who}</div>

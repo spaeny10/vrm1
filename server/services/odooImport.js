@@ -10,17 +10,18 @@
 import { ODOO_URL, ODOO_STAFF_DOMAINS } from '../config.js';
 import {
     getOdooRecords, getHelpDeskStaff, getExternalTickets, findHandMigratedTickets,
-    insertTicket, updateTicket, insertTicketMessage, insertAuditLog, renameImportedRequester,
+    insertTicket, updateTicket, insertTicketMessage, insertAuditLog, renameImportedRequester, getTicketRefs,
 } from '../db.js';
 import { buildTrailerBoard } from './board.js';
 import { applyMessage } from './helpdesk.js';
 import { planTicketImport, ODOO_SOURCE } from './odooTickets.js';
 import { m2oId } from './odooMap.js';
+import { normalizeUnitName } from '../lib/util.js';
 
 const audit = (id, action, details) => insertAuditLog('ticket', id, action, details, 'odoo-sync').catch(() => { });
 
 export async function importOdooTickets({ maxNew = 100 } = {}) {
-    const result = { open_in_odoo: 0, imported: 0, messages_added: 0, closed: 0, flagged: 0, linked: 0, waiting: 0, repaired: 0, errors: [] };
+    const result = { open_in_odoo: 0, imported: 0, messages_added: 0, closed: 0, flagged: 0, linked: 0, waiting: 0, repaired: 0, merged: 0, errors: [] };
     const [all, messages, users, staff, rows] = await Promise.all([
         getOdooRecords('helpdesk.ticket', { includeMissing: true }),
         getOdooRecords('mail.message'),
@@ -52,12 +53,20 @@ export async function importOdooTickets({ maxNew = 100 } = {}) {
     }
 
     const existing = new Map((await getExternalTickets(ODOO_SOURCE)).map(t => [t.external_id, t]));
+    const openByUnit = new Map((await getTicketRefs({ openOnly: true })).filter(t => t.trailer_unit).map(t => [normalizeUnitName(t.trailer_unit), t]));
 
     for (const o of open) {
         try {
             const plan = planTicketImport(o, byTicket.get(o.id) || [], ctx);
             const mine = existing.get(plan.external_id);
             if (!mine) {
+                // The bot reporting an outage OMNI already has a request for: note it there, don't open a second
+                const already = /^\s*\[bot\]/i.test(o.name || '') && plan.ticket.trailer_unit ? openByUnit.get(normalizeUnitName(plan.ticket.trailer_unit)) : null;
+                if (already) {
+                    const added = await insertTicketMessage(already.id, { external_id: `odoo-bot:${o.id}`, author_role: 'system', internal: true, created_at: plan.ticket.created_at, body: `The monitoring bot reported this in Odoo too (#${o.id}): ${plan.ticket.subject}` });
+                    if (added) result.merged++;
+                    continue;
+                }
                 if (result.imported >= maxNew) { result.waiting++; continue; }
                 const { updated_at, ...fields } = plan.ticket;
                 const created = await insertTicket(fields);
