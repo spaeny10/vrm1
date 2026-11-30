@@ -4,7 +4,7 @@
 import { pool } from './core.js';
 
 const SELECT = `
-    SELECT t.*, js.name AS job_site_name, js.odoo_job_name AS job_site_job, c.name AS company_name, u.display_name AS assignee_name,
+    SELECT t.*, js.name AS job_site_name, CASE WHEN lower(js.odoo_job_name) = lower(js.name) THEN NULL ELSE js.odoo_job_name END AS job_site_job, c.name AS company_name, u.display_name AS assignee_name,
            (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id = t.id)::int AS message_count,
            (SELECT m.body FROM ticket_messages m
              WHERE m.ticket_id = t.id AND NOT m.internal AND m.author_role <> 'system'

@@ -6,7 +6,6 @@ import { useAuth } from './AuthProvider'
 import { useWorkspace, WORKSPACES } from './WorkspaceProvider'
 import { Icon } from '../ui'
 import { fmtAgo } from '../ui/format'
-import AskModal from './AskModal'
 import ThemeToggle from './ThemeToggle'
 
 // What each workspace's menu contains. Home means a different page per workspace.
@@ -41,7 +40,6 @@ export default function Nav({ open, onClose }) {
     const navigate = useNavigate()
     const location = useLocation()
     const [showNotifs, setShowNotifs] = useState(false)
-    const [asking, setAsking] = useState(false)
     const notifRef = useRef(null)
 
     useEffect(() => { onClose?.() }, [location.pathname])
@@ -95,9 +93,9 @@ export default function Nav({ open, onClose }) {
                     ))}
 
                     <div className="nav-label">Tools</div>
-                    <button className="nav-item" style={{ width: '100%', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'left' }} onClick={() => setAsking(true)}>
+                    <NavLink to="/ask" className={({ isActive }) => `nav-item ${isActive ? 'on' : ''}`}>
                         <Icon name="sparkle" />Ask the fleet
-                    </button>
+                    </NavLink>
                     <NavLink to="/settings" className={({ isActive }) => `nav-item ${isActive ? 'on' : ''}`}>
                         <Icon name="gear" />{isAdmin ? 'Settings' : 'Account'}
                     </NavLink>
@@ -144,7 +142,6 @@ export default function Nav({ open, onClose }) {
                     <button className="icon-btn" onClick={logout} aria-label="Sign out" title="Sign out"><Icon name="logout" /></button>
                 </div>
             </aside>
-            {asking && <AskModal onClose={() => setAsking(false)} />}
         </>
     )
 }

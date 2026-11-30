@@ -4,6 +4,7 @@ import { apiPost } from '../../api/vrm'
 import { useToast } from '../ToastProvider'
 import { Card, Badge, Empty, AllClear, Loading, Icon, Chips } from '../../ui'
 import { fmtMoney, fmtDate, plural } from '../../ui/format'
+import RichText from '../RichText'
 
 // Billing only: which Odoo subscription pays for which trailer. OMNI suggests, a person
 // confirms. Confirming puts Odoo's customer, price and billing cycle on the trailer's rental.
@@ -140,9 +141,9 @@ export default function LinksPanel({ review, canApply, onChanged }) {
                                     </div>
                                 )}
                                 {typeof advice[g.customer_id] === 'string' && advice[g.customer_id] !== 'loading' && (
-                                    <div style={{ margin: '12px 18px 0', padding: '12px 14px', borderRadius: 8, background: 'var(--surface-2)', fontSize: 13.5, whiteSpace: 'pre-wrap' }}>
+                                    <div style={{ margin: '12px 18px 0', padding: '12px 14px', borderRadius: 8, background: 'var(--surface-2)' }}>
                                         <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>Suggested by OMNI · check before acting</div>
-                                        {advice[g.customer_id]}
+                                        <RichText text={advice[g.customer_id]} />
                                     </div>
                                 )}
                                 <div style={{ padding: '12px 18px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 6 }}>

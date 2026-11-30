@@ -1,12 +1,12 @@
 // Ask the fleet: what the assistant is told, what happens when its query fails, and what is shown.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { answerQuestion, parseModelJson, plainAnswer, trendAndSky, skyWord, isReadOnlySql } from './askFleet.js';
+import { answerQuestion, parseModelJson, plainAnswer, trendAndSky, skyWord, isReadOnlySql, historyForModel, titleFor } from './askFleet.js';
 
 // A scripted model: returns the next reply each time it is asked, and records what it was asked
 function scripted(...replies) {
     const calls = [];
-    const ask = async (system, user) => { calls.push({ system, user }); return replies.shift(); };
+    const ask = async (system, user, maxTokens, history) => { calls.push({ system, user, history }); return replies.shift(); };
     return { ask, calls };
 }
 const json = (o) => JSON.stringify(o);
@@ -91,4 +91,45 @@ test('model output is read whether it is bare JSON, fenced JSON or prose', () =>
 test('Markdown the model used anyway is flattened to plain lines', () => {
     const md = '**Current observations:**\n- Most trailers are `charging`\n\n\n\n## Concerns\n* **Trailer 558**: 5% SOC\n1. keep numbers';
     assert.equal(plainAnswer(md), 'Current observations:\n- Most trailers are charging\n\nConcerns\n- Trailer 558: 5% SOC\n1. keep numbers');
+});
+
+test('a conversation is handed to the model as whole exchanges, newest last', () => {
+    const stored = [
+        { role: 'user', content: 'Which trailers are below 30%?' },
+        { role: 'assistant', content: '2 trailers.\n- Trailer 558: 8%', sql: 'SELECT 1', data: [{ unit: 'Trailer 558', soc: 8 }] },
+        { role: 'user', content: 'Which of those is in Colorado?' },
+        { role: 'assistant', content: 'Trailer 558.', sql: null, data: null },
+    ];
+    const h = historyForModel(stored);
+    assert.deepEqual(h.map(m => m.role), ['user', 'assistant', 'user', 'assistant']);
+    assert.deepEqual(JSON.parse(h[1].content), { answer: '2 trailers.\n- Trailer 558: 8%', sql: 'SELECT 1', rows: [{ unit: 'Trailer 558', soc: 8 }] });
+    assert.deepEqual(JSON.parse(h[3].content), { answer: 'Trailer 558.', sql: null });
+    assert.deepEqual(historyForModel([]), []);
+});
+
+test('history keeps only the last exchanges, drops a question that never got an answer, and caps long rows', () => {
+    const many = [];
+    for (let i = 0; i < 12; i++) many.push({ role: 'user', content: 'q' + i }, { role: 'assistant', content: 'a' + i });
+    const h = historyForModel([...many, { role: 'user', content: 'unanswered' }], { turns: 3 });
+    assert.equal(h.length, 6);
+    assert.equal(h[0].content, 'q9');
+    assert.equal(h[h.length - 1].role, 'assistant');
+    const big = historyForModel([{ role: 'user', content: 'q' }, { role: 'assistant', content: 'short', data: Array.from({ length: 12 }, () => ({ text: 'x'.repeat(600) })) }], { maxChars: 1000 });
+    assert.deepEqual(JSON.parse(big[1].content), { answer: 'short', sql: null });
+});
+
+test('a follow-up is asked with the conversation, including when the answer is written from query rows', async () => {
+    const history = historyForModel([{ role: 'user', content: 'Which trailers are low?' }, { role: 'assistant', content: 'Trailer 558.' }]);
+    const { ask, calls } = scripted(json({ answer: 'draft', sql: 'SELECT 1' }), json({ answer: 'It dropped 12% yesterday.', sql: null }));
+    const r = await answerQuestion({ question: 'What about yesterday?', system: 'S', ask, runSql: async () => [{ n: 1 }], history });
+    assert.equal(calls[0].history, history);
+    assert.equal(calls[1].history, history);
+    assert.equal(r.answer, 'It dropped 12% yesterday.');      // the model answered in JSON again; only the words are shown
+});
+
+test('a conversation is titled from its first question', () => {
+    assert.equal(titleFor('Which trailers are below 30% battery?'), 'Which trailers are below 30% battery');
+    assert.equal(titleFor('   '), 'New question');
+    const long = titleFor('How many of my trailers have a reducing voltage that is directly related to overcast skies this week?');
+    assert.ok(long.length <= 61 && long.endsWith('…') && !long.includes('  '));
 });

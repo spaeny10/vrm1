@@ -902,6 +902,29 @@ export async function applySchema(client) {
         // What the customer calls the site: the Customer Reference of its Odoo subscription
         await client.query(`ALTER TABLE job_sites ADD COLUMN IF NOT EXISTS odoo_job_name TEXT`);
         await client.query(`ALTER TABLE job_sites ADD COLUMN IF NOT EXISTS odoo_order_name TEXT`);
+
+        // Ask the fleet: each person's questions and the answers, kept as conversations
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS ask_conversations (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        created_at BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL
+      )`);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_ask_conversations_user ON ask_conversations(user_id, updated_at DESC)`);
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS ask_messages (
+        id SERIAL PRIMARY KEY,
+        conversation_id INTEGER NOT NULL REFERENCES ask_conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+        content TEXT NOT NULL,
+        sql TEXT,
+        data JSONB,
+        note TEXT,
+        created_at BIGINT NOT NULL
+      )`);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_ask_messages_conversation ON ask_messages(conversation_id, id)`);
         // Rentals priced from Odoo carry the subscription they came from and Odoo's billing
         // cycle. odoo_trailer_links holds what a person decided for each trailer.
         await client.query(`ALTER TABLE rentals ADD COLUMN IF NOT EXISTS rate_cycle TEXT`);

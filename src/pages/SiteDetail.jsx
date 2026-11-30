@@ -80,7 +80,7 @@ export default function SiteDetail() {
             title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>{site.name}{site.is_headquarters && <Badge tone="info">HQ</Badge>}</span>}
             crumbs={[{ label: 'Sites', to: '/sites' }, { label: site.name }]}
             sub={<span style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                {site.odoo_job_name && <><span title={`From Odoo${site.odoo_order_name ? ` (${site.odoo_order_name})` : ''}: the subscription’s Customer Reference`}><b>{site.odoo_job_name}</b></span><span className="faint">·</span></>}
+                {site.odoo_job_name && site.odoo_job_name.toLowerCase() !== String(site.name || '').toLowerCase() && <><span title={`From Odoo${site.odoo_order_name ? ` (${site.odoo_order_name})` : ''}: the subscription’s Customer Reference`}><b>{site.odoo_job_name}</b></span><span className="faint">·</span></>}
                 {customer}
                 <span className="faint">·</span><span>{site.address || <span className="faint">No address</span>}</span>
                 {site.uid && <><span className="faint">·</span><span className="mono faint">{site.uid}</span></>}

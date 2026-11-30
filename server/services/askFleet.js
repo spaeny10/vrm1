@@ -55,16 +55,54 @@ Query cost rules (queries are cancelled after 20 seconds):
 export const ANSWER_RULES = `
 How to write "answer":
 - Plain text only. No Markdown: no **bold**, no # headings, no backticks, no tables.
-- Start with the direct answer. If the question asks "how many", the first words are the number.
-- Then name the trailers it applies to, one per line starting with "- ", with the figures that show why.
+- Start with the direct answer in one sentence. If the question asks "how many", the first words are the number.
+- Then the trailers or sites it applies to, one per line, written as "- Name: the figures that show why". Put the worst first.
+- Write every trailer and site name exactly as it appears in the data ("Trailer 5017", "Wichita, Kansas #2"), so the screen can link it. Never shorten a name to its number.
 - Say what you could not check in one short sentence at the end, only if it matters. Do not list what you would need.
-- Temperatures in °F. Keep it under 150 words.
+- Write the way a colleague who knows the fleet would say it: plain, specific, no filler.
+- Temperatures in °F. Keep it under 170 words.
 `;
 
 export const RESPONSE_FORMAT = `
 Respond with JSON only, no code fences:
 { "answer": "<the answer, following the rules above>", "sql": "<one SELECT query if the database would give a better answer, otherwise null>" }
 If the live context answers the question, set sql to null. If you include sql, it will be run and you will be asked to write the final answer from its rows.`;
+
+export const CONVERSATION_RULES = `
+This is a conversation. The earlier questions and your answers are above, and the live data above is current as of this message.
+- Answer the newest message. A follow-up ("what about yesterday?", "which of those are in Colorado?", "why?") refers to what came before: work out what it means from the earlier turns.
+- Readings may have changed since an earlier answer. Use the current data, and say so in a few words when it changes what you said before.
+- If the message is not a question about the fleet (a thank-you, a greeting), reply briefly and naturally with sql set to null.
+- If you cannot tell what is being asked, ask one short clarifying question instead of guessing.
+- Do not repeat an earlier answer in full; add what is new.
+`;
+
+// A title for the conversation list, from the first question
+export function titleFor(question) {
+    const s = String(question || '').replace(/\s+/g, ' ').trim().replace(/[?.!]+$/, '');
+    if (s.length <= 60) return s || 'New question';
+    const cut = s.slice(0, 60);
+    return `${cut.slice(0, cut.lastIndexOf(' ') > 30 ? cut.lastIndexOf(' ') : 60)}…`;
+}
+
+// The conversation so far, as the model reads it: the last few exchanges, each answer in the
+// same JSON shape the model is asked to reply in, with the first rows of any lookup it ran.
+// messages: stored rows, oldest first [{ role, content, sql, data }]
+export function historyForModel(messages = [], { turns = 8, maxChars = 2500 } = {}) {
+    const out = [];
+    for (const m of messages) {
+        if (m.role === 'user') out.push({ role: 'user', content: String(m.content || '').slice(0, maxChars) });
+        else if (m.role === 'assistant' && out.length && out[out.length - 1].role === 'user') {
+            const rows = Array.isArray(m.data) ? m.data.slice(0, 12) : undefined;
+            let content = JSON.stringify({ answer: m.content || '', sql: m.sql || null, rows });
+            if (content.length > maxChars) content = JSON.stringify({ answer: String(m.content || '').slice(0, maxChars), sql: m.sql || null });
+            out.push({ role: 'assistant', content });
+        }
+    }
+    // Whole exchanges only, and the model's turn must come last so the new question follows it
+    while (out.length && out[out.length - 1].role !== 'assistant') out.pop();
+    return out.slice(-turns * 2);
+}
 
 // The model sometimes wraps its JSON in a code fence, or just answers in prose
 export function parseModelJson(text) {
@@ -96,11 +134,12 @@ const friendly = (err) => (/statement timeout|canceling statement/i.test(err.mes
 
 // question:  what the person asked
 // system:    schema + rules + live context
-// ask(system, userText, maxTokens) -> model text
+// ask(system, userText, maxTokens, history) -> model text
+// history:   earlier exchanges as model messages (historyForModel), for a follow-up question
 // runSql(sql) -> rows            (read-only; throws on error or timeout)
 // Returns { answer, sql, data, note }
-export async function answerQuestion({ question, system, ask, runSql }) {
-    const first = parseModelJson(await ask(system, question, 1500));
+export async function answerQuestion({ question, system, ask, runSql, history = [] }) {
+    const first = parseModelJson(await ask(system, question, 1500, history));
     if (!first.sql || !runSql) return { answer: plainAnswer(first.answer), sql: null, data: null, note: null };
     if (!isReadOnlySql(first.sql)) return { answer: plainAnswer(first.answer), sql: null, data: null, note: 'A database lookup was skipped because it was not a plain read.' };
 
@@ -114,7 +153,7 @@ export async function answerQuestion({ question, system, ask, runSql }) {
         // One repair: show the model what went wrong and let it write a cheaper or corrected query
         try {
             const retry = parseModelJson(await ask(system,
-                `Question: "${question}"\n\nThe query you wrote failed:\n${sql}\n\nError: ${err.message}\n\nWrite a corrected query that follows the query cost rules (a narrower time window, or the daily tables). Respond in the same JSON format. If the live context is enough after all, set sql to null and give the answer.`, 1500));
+                `Question: "${question}"\n\nThe query you wrote failed:\n${sql}\n\nError: ${err.message}\n\nWrite a corrected query that follows the query cost rules (a narrower time window, or the daily tables). Respond in the same JSON format. If the live context is enough after all, set sql to null and give the answer.`, 1500, history));
             if (!retry.sql) return { answer: plainAnswer(retry.answer || first.answer), sql: null, data: null, note: null };
             if (isReadOnlySql(retry.sql)) {
                 sql = retry.sql;
@@ -130,8 +169,9 @@ export async function answerQuestion({ question, system, ask, runSql }) {
     }
 
     const final = await ask(
-        'You are a fleet data assistant for solar surveillance trailers. Answer the question from the query rows.' + ANSWER_RULES,
+        'You are a fleet data assistant for solar surveillance trailers. Answer the question from the query rows, as plain text (not JSON).' + ANSWER_RULES,
         `Question: "${question}"\n\nThe query returned ${rows.length} row${rows.length === 1 ? '' : 's'}${rows.length > 30 ? ' (first 30 shown)' : ''}:\n${JSON.stringify(rows.slice(0, 30), null, 1)}`,
-        1000);
-    return { answer: plainAnswer(final), sql, data: rows.slice(0, 50), note: null };
+        1000, history);
+    // Seeing its earlier JSON answers, the model may answer in JSON here too
+    return { answer: plainAnswer(parseModelJson(final).answer || final), sql, data: rows.slice(0, 50), note: null };
 }

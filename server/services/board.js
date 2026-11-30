@@ -156,7 +156,8 @@ export async function buildSiteBoard(rows) {
             id: js.id,
             uid: js.uid,
             name: js.name,
-            job: js.odoo_job_name || null,          // what the customer calls it (Odoo's Customer Reference)
+            // What the customer calls it (Odoo's Customer Reference), when that says more than the name does
+            job: js.odoo_job_name && js.odoo_job_name.toLowerCase() !== String(js.name || '').toLowerCase() ? js.odoo_job_name : null,
             address: js.address,
             latitude: js.latitude,
             longitude: js.longitude,

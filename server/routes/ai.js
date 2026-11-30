@@ -1,5 +1,5 @@
 import { TRAILER_SPECS, anthropic, AI_QUERY_MODEL } from '../config.js';
-import { getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
+import { listAskConversations, getAskConversation, getAskMessages, createAskConversation, addAskExchange, deleteAskConversation, getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
 import { embedAlerts, embedJobSites, embedMaintenanceLogs, embedPepwaveDevices, embedSiteSnapshots, generateQueryEmbedding, isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { hasVrmData, todayStr } from '../lib/util.js';
 import { aiLimiter, requireRole } from '../middleware/auth.js';
@@ -7,18 +7,28 @@ import { computeAlerts } from '../services/alerts.js';
 import { computeTrailerIntelligence } from '../services/intelligence.js';
 import { dailyEnergy, dbAvailable, dbPool, gpsCache, pepwaveCache, pgvectorAvailable, snapshotCache } from '../state.js';
 import { getCachedWeather } from '../services/weather.js';
-import { answerQuestion, trendAndSky, CONTEXT_NOTES, SQL_RULES, ANSWER_RULES, RESPONSE_FORMAT } from '../services/askFleet.js';
+import { answerQuestion, trendAndSky, historyForModel, titleFor, CONTEXT_NOTES, SQL_RULES, ANSWER_RULES, RESPONSE_FORMAT, CONVERSATION_RULES } from '../services/askFleet.js';
 
 // One model call that returns the words of the reply. Current models think before they write and
 // that thinking counts against max_tokens, so the limit is the length wanted plus room to think;
 // a reply with no words in it is an error, never a blank answer.
 const THINKING_ROOM = 6000;
-async function complete({ system, user, maxTokens }) {
+
+// What went wrong with a model call, in words a person can act on (not the API's raw JSON)
+function aiError(err) {
+    const status = err?.status;
+    const detail = err?.error?.error?.message || err?.message || 'unknown error';
+    if (status === 401 || status === 403) return 'The AI key on this server was rejected. An administrator needs to check ANTHROPIC_API_KEY.';
+    if (status === 404 && /model/i.test(detail)) return 'The AI model OMNI is set to use (' + AI_QUERY_MODEL + ') is no longer available. An administrator needs to set AI_QUERY_MODEL to a current model.';
+    if (status === 429 || status === 503 || status === 529) return 'The assistant is busy right now. Try again in a moment.';
+    return detail;
+}
+async function complete({ system, user, maxTokens, history = [] }) {
     const msg = await anthropic.messages.create({
         model: AI_QUERY_MODEL,
         max_tokens: maxTokens + THINKING_ROOM,
         system,
-        messages: [{ role: 'user', content: user }],
+        messages: [...history, { role: 'user', content: user }],
     });
     const text = (msg?.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
     if (!text) throw new Error(msg?.stop_reason === 'refusal' ? 'The assistant declined to answer this' : 'The assistant returned nothing. Try again.');
@@ -145,6 +155,82 @@ Examples:
 - "underperforming trailers" → use intelligence metrics from live context
 - "what's the solar score for trailer X" → use intelligence metrics from live context
 `;
+
+// Answer one question about the fleet from the live readings, running one read-only query when
+// history would answer it better. history: the conversation so far, as model messages.
+async function askTheFleet(question, history = []) {
+    // Build real-time context from in-memory caches
+    const deviceSummary = [];
+    for (const [name, device] of pepwaveCache.entries()) {
+        deviceSummary.push(`${name}: ${device.online ? 'online' : 'offline'}, signal=${device.cellular?.signal_bar ?? '?'}/5, rsrp=${device.cellular?.signal?.rsrp ?? '?'}dBm, clients=${device.client_count}, usage=${device.usage_mb}MB`);
+    }
+    // Where each trailer stood three hours ago, so trend questions don't need a history query
+    const earlier = new Map();
+    if (dbAvailable) {
+        try { for (const r of await getSnapshotsNear(Date.now() - 3 * 3600 * 1000)) earlier.set(r.site_id, r); } catch { /* answer without trends */ }
+    }
+    const snapshotSummary = [];
+    for (const [siteId, snap] of snapshotCache.entries()) {
+        if (!hasVrmData(snap)) continue;
+        const gps = gpsCache.get(siteId);
+        const extra = trendAndSky(snap, earlier.get(siteId), gps ? getCachedWeather(gps.latitude, gps.longitude) : null);
+        snapshotSummary.push(`${snap.site_name || 'Site ' + siteId}: SOC=${snap.battery_soc}%, ${snap.battery_voltage}V, solar=${snap.solar_watts}W, charge=${snap.charge_state}, dcLoad=${snap.dc_load_watts ?? '?'}W, inverter=${snap.inverter_mode ?? '?'}, mppt=${snap.mppt_state ?? '?'}${extra ? `, ${extra}` : ''}`);
+    }
+
+    // Build intelligence summary from computed metrics
+    const intelSummary = [];
+    for (const [siteId, snap] of snapshotCache) {
+        if (!hasVrmData(snap)) continue;
+        try {
+            const intel = await computeTrailerIntelligence(siteId);
+            if (intel) {
+                intelSummary.push(`${intel.site_name}: score=${intel.solar.score ?? '?'}%(${intel.solar.score_label ?? '?'}), autonomy=${intel.battery.days_of_autonomy ?? '?'}d, panel=${intel.solar.panel_performance_pct ?? '?'}%, PSH=${intel.location.peak_sun_hours}h`);
+            }
+        } catch { }
+    }
+
+    // Build maintenance context from DB
+    let maintContext = '';
+    if (dbAvailable) {
+        try {
+            const stats = await getMaintenanceStats();
+            const upcoming = await getUpcomingMaintenance(14);
+            maintContext = `\n\nMaintenance: ${stats.open_count || 0} open, ${stats.overdue_count || 0} overdue, ${stats.upcoming_week || 0} due this week`;
+            if (upcoming.length > 0) {
+                maintContext += '\nUpcoming maintenance:\n' + upcoming.slice(0, 15).map(m => {
+                    const d = m.scheduled_date ? new Date(Number(m.scheduled_date)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'no date';
+                    return `- ${m.title} at ${m.job_site_name || 'unassigned'}, due ${d}, ${m.status}`;
+                }).join('\n');
+            }
+        } catch { }
+    }
+
+    const liveContext = `\nCurrent live data (${new Date().toISOString()}):\n` +
+        `Pepwave devices (${deviceSummary.length} total):\n${deviceSummary.join('\n')}\n\n` +
+        `VRM sites (${snapshotSummary.length} total):\n${snapshotSummary.join('\n')}` +
+        (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar, ${TRAILER_SPECS.battery.total_wh}Wh battery per trailer):\n${intelSummary.join('\n')}` : '') +
+        maintContext;
+
+    const systemPrompt = FLEET_SCHEMA + SQL_RULES + liveContext + CONTEXT_NOTES + ANSWER_RULES + RESPONSE_FORMAT;
+
+    const ask = (system, userText, maxTokens, turns = []) => complete({ system, user: userText, maxTokens, history: turns });
+
+    // One read-only query, cancelled if it runs long
+    const runSql = dbAvailable && dbPool ? async (sql) => {
+        const client = await dbPool.connect();
+        try {
+            await client.query('BEGIN TRANSACTION READ ONLY');
+            await client.query("SET LOCAL statement_timeout = '20s'");
+            const result = await client.query(sql);
+            return result.rows;
+        } finally {
+            await client.query('ROLLBACK').catch(() => { });
+            client.release();
+        }
+    } : null;
+
+    return answerQuestion({ question, system: systemPrompt + (history.length ? CONVERSATION_RULES : ''), ask, runSql, history });
+}
 
 export function registerAiRoutes(app) {
 
@@ -324,7 +410,7 @@ Respond in plain text with the section headers above.`;
         });
     } catch (err) {
         console.error(`Analyze trailer ${siteId} error:`, err.message);
-        res.status(500).json({ error: `Analysis failed: ${err.message}` });
+        res.status(500).json({ error: `Analysis failed: ${aiError(err)}` });
     }
 });
 
@@ -339,77 +425,7 @@ app.post('/api/query', aiLimiter, async (req, res) => {
     }
 
     try {
-        // Build real-time context from in-memory caches
-        const deviceSummary = [];
-        for (const [name, device] of pepwaveCache.entries()) {
-            deviceSummary.push(`${name}: ${device.online ? 'online' : 'offline'}, signal=${device.cellular?.signal_bar ?? '?'}/5, rsrp=${device.cellular?.signal?.rsrp ?? '?'}dBm, clients=${device.client_count}, usage=${device.usage_mb}MB`);
-        }
-        // Where each trailer stood three hours ago, so trend questions don't need a history query
-        const earlier = new Map();
-        if (dbAvailable) {
-            try { for (const r of await getSnapshotsNear(Date.now() - 3 * 3600 * 1000)) earlier.set(r.site_id, r); } catch { /* answer without trends */ }
-        }
-        const snapshotSummary = [];
-        for (const [siteId, snap] of snapshotCache.entries()) {
-            if (!hasVrmData(snap)) continue;
-            const gps = gpsCache.get(siteId);
-            const extra = trendAndSky(snap, earlier.get(siteId), gps ? getCachedWeather(gps.latitude, gps.longitude) : null);
-            snapshotSummary.push(`${snap.site_name || 'Site ' + siteId}: SOC=${snap.battery_soc}%, ${snap.battery_voltage}V, solar=${snap.solar_watts}W, charge=${snap.charge_state}, dcLoad=${snap.dc_load_watts ?? '?'}W, inverter=${snap.inverter_mode ?? '?'}, mppt=${snap.mppt_state ?? '?'}${extra ? `, ${extra}` : ''}`);
-        }
-
-        // Build intelligence summary from computed metrics
-        const intelSummary = [];
-        for (const [siteId, snap] of snapshotCache) {
-            if (!hasVrmData(snap)) continue;
-            try {
-                const intel = await computeTrailerIntelligence(siteId);
-                if (intel) {
-                    intelSummary.push(`${intel.site_name}: score=${intel.solar.score ?? '?'}%(${intel.solar.score_label ?? '?'}), autonomy=${intel.battery.days_of_autonomy ?? '?'}d, panel=${intel.solar.panel_performance_pct ?? '?'}%, PSH=${intel.location.peak_sun_hours}h`);
-                }
-            } catch { }
-        }
-
-        // Build maintenance context from DB
-        let maintContext = '';
-        if (dbAvailable) {
-            try {
-                const stats = await getMaintenanceStats();
-                const upcoming = await getUpcomingMaintenance(14);
-                maintContext = `\n\nMaintenance: ${stats.open_count || 0} open, ${stats.overdue_count || 0} overdue, ${stats.upcoming_week || 0} due this week`;
-                if (upcoming.length > 0) {
-                    maintContext += '\nUpcoming maintenance:\n' + upcoming.slice(0, 15).map(m => {
-                        const d = m.scheduled_date ? new Date(Number(m.scheduled_date)).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'no date';
-                        return `- ${m.title} at ${m.job_site_name || 'unassigned'}, due ${d}, ${m.status}`;
-                    }).join('\n');
-                }
-            } catch { }
-        }
-
-        const liveContext = `\nCurrent live data (${new Date().toISOString()}):\n` +
-            `Pepwave devices (${deviceSummary.length} total):\n${deviceSummary.join('\n')}\n\n` +
-            `VRM sites (${snapshotSummary.length} total):\n${snapshotSummary.join('\n')}` +
-            (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar, ${TRAILER_SPECS.battery.total_wh}Wh battery per trailer):\n${intelSummary.join('\n')}` : '') +
-            maintContext;
-
-        const systemPrompt = FLEET_SCHEMA + SQL_RULES + liveContext + CONTEXT_NOTES + ANSWER_RULES + RESPONSE_FORMAT;
-
-        const ask = (system, userText, maxTokens) => complete({ system, user: userText, maxTokens });
-
-        // One read-only query, cancelled if it runs long
-        const runSql = dbAvailable && dbPool ? async (sql) => {
-            const client = await dbPool.connect();
-            try {
-                await client.query('BEGIN TRANSACTION READ ONLY');
-                await client.query("SET LOCAL statement_timeout = '20s'");
-                const result = await client.query(sql);
-                return result.rows;
-            } finally {
-                await client.query('ROLLBACK').catch(() => { });
-                client.release();
-            }
-        } : null;
-
-        const parsed = await answerQuestion({ question, system: systemPrompt, ask, runSql });
+        const parsed = await askTheFleet(question);
 
         res.json({
             success: true,
@@ -421,13 +437,66 @@ app.post('/api/query', aiLimiter, async (req, res) => {
         });
     } catch (err) {
         console.error('Query error:', err.message);
-        res.status(500).json({ error: `Query failed: ${err.message}` });
+        res.status(500).json({ error: `Query failed: ${aiError(err)}` });
     }
 });
 
 // ============================================================
 // Semantic Search Endpoint
 // ============================================================
+// ---------- Ask the fleet: conversations ----------
+// Each person's questions are kept as conversations, so a follow-up can lean on what was
+// asked before and an old answer can be found again. Staff only; each person sees their own.
+const MAX_QUESTION = 2000;
+const shown = (m) => ({ id: m.id, role: m.role, content: m.content, note: m.note || null, sql: m.sql || null, data: m.data || null, created_at: Number(m.created_at) });
+
+app.get('/api/ask/conversations', async (req, res) => {
+    try {
+        res.json({ ai: !!anthropic, conversations: await listAskConversations(req.user.id) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.get('/api/ask/conversations/:id', async (req, res) => {
+    try {
+        const conversation = await getAskConversation(parseInt(req.params.id), req.user.id);
+        if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+        res.json({ conversation, messages: (await getAskMessages(conversation.id)).map(shown) });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// Ask: a new conversation (POST /api/ask/conversations) or the next question in one
+async function askInConversation(req, res) {
+    if (!anthropic) return res.status(501).json({ error: 'The AI assistant is not configured on this server.' });
+    const question = String(req.body?.question ?? '').trim().slice(0, MAX_QUESTION);
+    if (!question) return res.status(400).json({ error: 'Ask a question first' });
+    try {
+        let conversation = null, earlier = [];
+        if (req.params.id) {
+            conversation = await getAskConversation(parseInt(req.params.id), req.user.id);
+            if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
+            earlier = await getAskMessages(conversation.id);
+        }
+        const parsed = await askTheFleet(question, historyForModel(earlier));
+        // Saved only once there is an answer, so a failed question can simply be asked again
+        if (!conversation) conversation = await createAskConversation(req.user.id, titleFor(question));
+        const added = await addAskExchange(conversation.id, { question, answer: parsed.answer, sql: parsed.sql, data: parsed.data, note: parsed.note });
+        res.json({ conversation: { ...conversation, updated_at: added[1].created_at }, messages: added.map(shown) });
+    } catch (err) {
+        console.error('Ask error:', err.message);
+        res.status(500).json({ error: aiError(err) });
+    }
+}
+app.post('/api/ask/conversations', aiLimiter, askInConversation);
+app.post('/api/ask/conversations/:id/messages', aiLimiter, askInConversation);
+
+app.delete('/api/ask/conversations/:id', async (req, res) => {
+    try {
+        const gone = await deleteAskConversation(parseInt(req.params.id), req.user.id);
+        if (!gone) return res.status(404).json({ error: 'Conversation not found' });
+        res.json({ success: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 app.post('/api/search/semantic', async (req, res) => {
     if (!isEmbeddingsConfigured()) {
         return res.status(501).json({ error: 'Voyage API key not configured' });
