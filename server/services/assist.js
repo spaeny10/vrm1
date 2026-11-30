@@ -185,6 +185,8 @@ You write a short monthly service summary that BIGView sends to a customer. It s
 - Open with how the month went in one sentence.
 - Then availability and power, any incidents and how they were handled, and service visits. Use the figures given; round sensibly.
 - If there were incidents, state them plainly and what was done. If a number is missing, leave the topic out.
+- uptime_pct is the share of time the trailers' power systems were reporting in. Call it reporting time. Do not mention routers or cameras unless a request does.
+- coverage_pct is how much of the month the power figures cover. If it is under 80, say the power figures cover only part of the month and leave out the solar total.
 - No prices. Plain text, no Markdown, 110 to 170 words, short paragraphs. End with one line inviting them to reply with questions.`;
 
 export async function customerReport(companyId, month) {
@@ -194,11 +196,18 @@ export async function customerReport(companyId, month) {
     const avg = (list, k) => { const v = list.map(x => Number(x[k])).filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
     const hours = (a, b) => (a && b ? (b - a) / 3600000 : null);
     const firstResponses = d.tickets.map(t => hours(t.created_at, t.first_response_at)).filter(v => v != null);
+    // Only the trailers on rent that month, and how much of the month their figures cover
+    const rented = new Set(d.rentals.map(r => r.vrm_site_id).filter(v => v != null).map(Number));
+    d.daily = d.daily.filter(x => rented.has(Number(x.site_id)));
+    const [yy, mm] = month.split('-').map(Number);
+    const possibleDays = rented.size * new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+    const measuredDays = d.daily.reduce((s, x) => s + (Number(x.days) || 0), 0);
     const data = {
         customer: company.name, month,
         trailers: d.rentals.length,
         units: d.rentals.map(r => r.unit_number),
         sites: [...new Set(d.rentals.map(r => r.site).filter(Boolean))],
+        coverage_pct: possibleDays ? Math.min(100, Math.round((measuredDays / possibleDays) * 100)) : null,
         uptime_pct: avg(d.daily, 'uptime'),
         avg_battery_pct: avg(d.daily, 'soc'),
         lowest_battery_pct: d.daily.length ? Math.min(...d.daily.map(x => Number(x.soc_min)).filter(Number.isFinite)) : null,

@@ -54,6 +54,7 @@ export default function CustomerReportModal({ company, onClose }) {
                         <KV items={[
                             ['Trailers on rent', d.trailers],
                             ['Sites', d.sites.join(', ') || '—'],
+                            d.coverage_pct != null && d.coverage_pct < 95 && ['Power data covers', `${d.coverage_pct}% of the month`],
                             ['Reporting time', pct(d.uptime_pct)],
                             ['Average battery', pct(d.avg_battery_pct)],
                             ['Lowest battery', pct(d.lowest_battery_pct)],
