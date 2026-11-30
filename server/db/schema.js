@@ -857,6 +857,34 @@ export async function applySchema(client) {
             console.log('  ✓ Rentals backfilled from current trailer assignments');
         }
 
+        // Odoo mirror: a copy of the Odoo records OMNI compares itself against.
+        // Raw records are kept as Odoo sent them; nothing here is edited by hand,
+        // and a record that disappears from Odoo is marked, never deleted.
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS odoo_records (
+        model TEXT NOT NULL,
+        odoo_id INTEGER NOT NULL,
+        write_date BIGINT,
+        data JSONB NOT NULL,
+        first_seen_at BIGINT NOT NULL,
+        last_seen_at BIGINT NOT NULL,
+        missing_since BIGINT,
+        PRIMARY KEY (model, odoo_id)
+      )
+    `);
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS odoo_sync_runs (
+        id SERIAL PRIMARY KEY,
+        started_at BIGINT NOT NULL,
+        finished_at BIGINT,
+        trigger TEXT NOT NULL DEFAULT 'schedule',
+        status TEXT NOT NULL DEFAULT 'running',
+        counts JSONB,
+        errors JSONB
+      )
+    `);
+        console.log('  ✓ Odoo mirror tables ready');
+
         // Default retention: 90 days
         await client.query(`
       INSERT INTO settings (key, value)

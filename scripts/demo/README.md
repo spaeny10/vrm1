@@ -22,6 +22,14 @@ A second group of units is deliberately messy, the way real records drift:
 
 Set `DEMO_FLEET=clean` for the simulator and the seeder to leave these out.
 
+The simulator also serves a read-only fake Odoo (`scripts/demo/odoo.js`): the fleet,
+customers and rental subscriptions Odoo would hold for the demo fleet, with the usual
+disagreements (a leased trailer with no rental, a sold trailer still on rent, a plate
+nobody can read, a customer named differently). Start the app with
+`ODOO_URL=http://localhost:4010 ODOO_API_KEY=demo` to turn on the Odoo sync page.
+`SIM_ODOO_FAIL=401` or `500` on the simulator imitates an expired key or an outage,
+and any attempt to write to it is refused and logged.
+
 The seeder builds customers, sites, rentals in every lifecycle state, maintenance,
 notes, and two weeks of history. That lets every page, chart, and alert be
 exercised without production access.

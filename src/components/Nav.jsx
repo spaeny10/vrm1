@@ -17,12 +17,14 @@ const MENUS = {
         { to: '/sites', label: 'Sites', icon: 'pin' },
         { to: '/maintenance', label: 'Field service', icon: 'wrench' },
         { to: '/map', label: 'Map', icon: 'map' },
+        { to: '/odoo', label: 'Odoo sync', icon: 'refresh', when: 'odoo' },
     ],
     billing: [
         { to: '/', label: 'Home', icon: 'home', end: true },
         { to: '/rentals', label: 'Rentals', icon: 'dollar' },
         { to: '/statements', label: 'Statements', icon: 'doc' },
         { to: '/customers', label: 'Customers', icon: 'building' },
+        { to: '/odoo', label: 'Odoo sync', icon: 'refresh', when: 'odoo' },
     ],
     tech: [
         { to: '/', label: 'Home', icon: 'home', end: true },
@@ -61,6 +63,10 @@ export default function Nav({ open, onClose }) {
     const { data: deskData } = useApiPolling(fetchDesk, 60000)
     const desk = deskData?.counts || {}
 
+    // Optional integrations only get a menu item when they are switched on
+    const [features, setFeatures] = useState({})
+    useEffect(() => { apiGet('/odoo/status').then(s => setFeatures(f => ({ ...f, odoo: !!s?.enabled }))).catch(() => { }) }, [])
+
     const switchTo = (key) => { setWorkspace(key); navigate('/') }
     const isAdmin = user?.role === 'admin'
 
@@ -82,7 +88,7 @@ export default function Nav({ open, onClose }) {
                 </div>
 
                 <nav className="nav-list">
-                    {(MENUS[workspace] || MENUS.fleet).map(item => (
+                    {(MENUS[workspace] || MENUS.fleet).filter(item => !item.when || features[item.when]).map(item => (
                         <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-item ${isActive ? 'on' : ''}`}>
                             <Icon name={item.icon} />{item.label}{item.count && desk[item.count] > 0 && <span className="count">{desk[item.count]}</span>}
                         </NavLink>

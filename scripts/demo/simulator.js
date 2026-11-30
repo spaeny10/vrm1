@@ -7,9 +7,11 @@
 // Point the app at it with:
 //   VRM_API_BASE=http://localhost:4010/v2  VRM_API_TOKEN=demo  VRM_USER_ID=1
 //   IC2_API_BASE=http://localhost:4010     IC2_CLIENT_ID=demo  IC2_CLIENT_SECRET=demo
+//   ODOO_URL=http://localhost:4010         ODOO_API_KEY=demo   (fake Odoo, see odoo.js)
 // ============================================================
 import express from 'express'
 import { TRAILERS, telemetry, cellular, trailerPosition, vrmName, ic2Name, staleDaysOf, routerDown } from './fleet.js'
+import { registerFakeOdoo, ODOO_DATA } from './odoo.js'
 
 const PORT = process.env.SIM_PORT || 4010
 const app = express()
@@ -153,6 +155,10 @@ app.get('/rest/o/:org/g/:group/d/:id/loc', (req, res) => {
     res.json({ data: [{ la: pos.lat, lo: pos.lon, ts: Math.floor(Date.now() / 1000) }] })
 })
 
+// ---------- Odoo (read-only fake) ----------
+registerFakeOdoo(app, express)
+
 app.listen(PORT, () => {
     console.log(`Fleet simulator: ${VRM_UNITS.length} VRM installations, ${IC2_UNITS.length} routers on http://localhost:${PORT}`)
+    console.log(`Fake Odoo: ${ODOO_DATA['fleet.vehicle'].length} vehicles, ${ODOO_DATA['sale.order'].length} subscriptions`)
 })

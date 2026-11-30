@@ -64,7 +64,7 @@ import {
     IC2_CLIENT_ID, IC2_CLIENT_SECRET, IC2_BASE, IC2_ORG_ID, IC2_GROUP_ID,
     anthropic, JWT_SECRET, JWT_EXPIRES_IN, GOOGLE_CLIENT_ID, ALLOWED_GOOGLE_DOMAIN,
     allowedOrigins, SITES_CACHE_TTL, WEATHER_CACHE_TTL, VRM_STALE_MS,
-    TRAILER_SPECS, SOLAR_SCORE_DEFAULTS,
+    TRAILER_SPECS, SOLAR_SCORE_DEFAULTS, ODOO_ENABLED, ODOO_SYNC_MINUTES,
 } from './config.js';
 import {
     snapshotCache, pepwaveCache, ic2DeviceIdToSiteId, ic2DeviceIdToName,
@@ -113,6 +113,8 @@ import { registerPortalRoutes } from './routes/portal.js';
 import { registerDigestRoutesRoutes } from './routes/digestRoutes.js';
 import { registerBoardRoutes } from './routes/board.js';
 import { registerHelpDeskRoutes } from './routes/helpdesk.js';
+import { registerOdooRoutes } from './routes/odoo.js';
+import { scheduleOdooSync } from './services/odooSync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -162,6 +164,7 @@ registerActionsRoutes(app);
 registerReportsRoutes(app);
 registerPortalRoutes(app);
 registerHelpDeskRoutes(app);
+registerOdooRoutes(app);
 registerDigestRoutesRoutes(app);
 
 
@@ -417,6 +420,14 @@ async function start() {
         console.log('InControl2 polling enabled');
     } else {
         console.warn('IC2_CLIENT_ID / IC2_CLIENT_SECRET not set — Pepwave polling disabled');
+    }
+
+    // Odoo: customers, subscriptions and fleet status, read-only. Off unless configured.
+    if (ODOO_ENABLED) {
+        scheduleOdooSync(ODOO_SYNC_MINUTES);
+        console.log(`Odoo sync enabled (every ${ODOO_SYNC_MINUTES} min)`);
+    } else {
+        console.log('ODOO_URL / ODOO_API_KEY not set — Odoo sync disabled');
     }
 }
 

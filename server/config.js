@@ -24,6 +24,17 @@ export const anthropic = process.env.ANTHROPIC_API_KEY
     ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
     : null;
 
+// Odoo (customers, subscriptions, fleet status, help desk). OMNI reads it and
+// never writes to it. With no URL or key the integration is off entirely.
+export const ODOO_URL = process.env.ODOO_URL || '';
+export const ODOO_API_KEY = process.env.ODOO_API_KEY || '';
+export const ODOO_DB = process.env.ODOO_DB || '';
+export const ODOO_ENABLED = !!(ODOO_URL && ODOO_API_KEY);
+export const ODOO_SYNC_MINUTES = Math.max(5, parseInt(process.env.ODOO_SYNC_MINUTES) || 30);
+// Which Odoo records are BIGView's: the trailer model and the rental product
+export const ODOO_TRAILER_MODEL = process.env.ODOO_TRAILER_MODEL || 'BV1305';
+export const ODOO_RENTAL_PRODUCT = process.env.ODOO_RENTAL_PRODUCT || 'BV+ TR1305 Rental';
+
 // JWT Authentication
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
     console.error('FATAL: JWT_SECRET environment variable is required in production');
