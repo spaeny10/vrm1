@@ -9,7 +9,7 @@
 // ============================================================
 import { ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT } from '../config.js';
 import {
-    getOdooRecords, getJobSites, getCompaniesForOdoo, setSiteOdooJob, getUnplacedTickets,
+    getOdooRecords, getJobSites, getCompaniesForOdoo, setSiteOdooJob, getUnplacedTickets, getMarkedOpenTickets,
     updateTicket, insertTicketMessage, insertAuditLog,
 } from '../db.js';
 import { buildTrailerBoard } from './board.js';
@@ -22,10 +22,10 @@ const CUSTOMER_MARK = 'odoo-job-customer';
 
 // What following Odoo's job names would change right now
 export async function buildJobPlan() {
-    const [orders, lines, plans, partners, vehicles, sites, rows, companies, tickets] = await Promise.all([
+    const [orders, lines, plans, partners, vehicles, sites, rows, companies, tickets, placed] = await Promise.all([
         getOdooRecords('sale.order'), getOdooRecords('sale.order.line'), getOdooRecords('sale.subscription.plan'),
         getOdooRecords('res.partner'), getOdooRecords('fleet.vehicle'),
-        getJobSites(), buildTrailerBoard(), getCompaniesForOdoo(), getUnplacedTickets(),
+        getJobSites(), buildTrailerBoard(), getCompaniesForOdoo(), getUnplacedTickets(), getMarkedOpenTickets(SITE_MARK),
     ]);
     const subs = buildSubscriptions({ orders, lines, plans, partners, productName: ODOO_RENTAL_PRODUCT }).filter(s => !s.ended);
     const found = siteJobs({ subs, rows, vehicles, partners, sites, companies, modelName: ODOO_TRAILER_MODEL });
@@ -50,11 +50,10 @@ export async function buildJobPlan() {
     for (const r of rows) if (r.site?.id != null) trailersAt.set(r.site.id, (trailersAt.get(r.site.id) || 0) + 1);
     const companyByPartner = new Map(companies.filter(c => c.odoo_partner_id != null).map(c => [c.odoo_partner_id, c]));
     const requests = [];
-    for (const t of tickets) {
-        const marks = new Set(t.marks || []);
-        if (marks.has(SITE_MARK)) continue;                 // placed before, and a person has taken the site off since
-        const m = matchRequestToJob(t.subject, subs);
-        if (!m) continue;
+    // The job a request names, the site that job is on, and the customer whose job it is
+    const resolve = (subject) => {
+        const m = matchRequestToJob(subject, subs);
+        if (!m) return null;
         // Where the job is. Two jobs that fit equally only count when they are on the same sites
         // a job OMNI has split over several sites goes to the one with the most trailers.
         const sets = m.jobs.map(j => [...(sitesByOrder.get(j.order_id) || [])].sort((a, b) => a - b).join(',')).filter(Boolean);
@@ -66,20 +65,37 @@ export async function buildJobPlan() {
         const also = places.slice(1).map(id => siteById.get(id)?.name).filter(Boolean);
         const company = companyByPartner.get(m.customer.id) || m.jobs.map(j => companyByPartner.get(j.customer_id)).find(Boolean) || null;
         const job = settled ? m.jobs.find(j => sitesByOrder.has(j.order_id)) : m.jobs.length === 1 ? m.jobs[0] : null;
+        return { m, site, also, company, job };
+    };
+    for (const t of tickets) {
+        const marks = new Set(t.marks || []);
+        if (marks.has(SITE_MARK)) continue;                 // placed before, and a person has taken the site off since
+        const r = resolve(t.subject);
+        if (!r) continue;
+        const { m, site, also, company, job } = r;
         const base = { ticket_id: t.id, subject: t.subject, updated_at: t.updated_at, customer: m.customer.name, job: job?.ref || null, order_name: job?.order_name || null, how: m.how };
-        if (site) requests.push({ ...base, site_id: site.id, site_name: site.name, also, company_id: site.company_id ?? company?.id ?? null });
+        // The customer is whoever's job it is. A shared site's own customer may be somebody else.
+        if (site) requests.push({ ...base, site_id: site.id, site_name: site.name, also, company_id: company?.id ?? site.company_id ?? null });
         else if (company && t.company_id == null && !marks.has(CUSTOMER_MARK)) requests.push({ ...base, site_id: null, site_name: null, company_id: company.id });
+    }
+
+    // Requests OMNI placed earlier that are still on that site but carry another customer than the job's
+    const corrections = [];
+    for (const t of placed) {
+        const r = resolve(t.subject);
+        if (!r?.site || !r.company || r.site.id !== t.job_site_id || t.company_id === r.company.id) continue;
+        corrections.push({ ticket_id: t.id, subject: t.subject, updated_at: t.updated_at, company_id: r.company.id, customer: r.company.name, was: t.company_name || null });
     }
 
     return {
         sites: found.sites, ambiguous: found.ambiguous, unplaced: found.unplaced,
-        changes, requests,
-        pending: { sites: changes.length, requests: requests.length, total: changes.length + requests.length },
+        changes, requests, corrections,
+        pending: { sites: changes.length, requests: requests.length + corrections.length, total: changes.length + requests.length + corrections.length },
     };
 }
 
 export async function applyJobPlan(plan, { actor = 'odoo-sync' } = {}) {
-    const result = { sites_named: 0, sites_cleared: 0, requests_placed: 0, requests_customer: 0, errors: [] };
+    const result = { sites_named: 0, sites_cleared: 0, requests_placed: 0, requests_customer: 0, requests_corrected: 0, errors: [] };
     for (const c of plan.changes) {
         try {
             const before = await setSiteOdooJob(c.site_id, c.job_name, c.order_names);
@@ -104,6 +120,13 @@ export async function applyJobPlan(plan, { actor = 'odoo-sync' } = {}) {
             insertAuditLog('ticket', r.ticket_id, 'odoo_job_matched', { job: r.job, odoo_order: r.order_name, job_site_id: r.site_id, company_id: r.company_id, how: r.how }, actor).catch(() => { });
             if (r.site_id) result.requests_placed++; else result.requests_customer++;
         } catch (err) { result.errors.push({ step: `request ${r.ticket_id}`, message: err.message }); }
+    }
+    for (const c of plan.corrections || []) {
+        try {
+            await updateTicket(c.ticket_id, { company_id: c.company_id, updated_at: Number(c.updated_at) || Date.now() });
+            insertAuditLog('ticket', c.ticket_id, 'odoo_job_customer_corrected', { before: c.was, after: c.customer }, actor).catch(() => { });
+            result.requests_corrected++;
+        } catch (err) { result.errors.push({ step: `request ${c.ticket_id}`, message: err.message }); }
     }
     return result;
 }

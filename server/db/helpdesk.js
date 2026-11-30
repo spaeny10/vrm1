@@ -164,6 +164,19 @@ export async function getUnplacedTickets() {
     return result.rows;
 }
 
+// Open requests carrying a mark an earlier automatic step left (a message with that external id)
+export async function getMarkedOpenTickets(mark) {
+    if (!pool) return [];
+    const result = await pool.query(
+        `SELECT t.id, t.subject, t.job_site_id, t.company_id, t.updated_at, c.name AS company_name
+           FROM tickets t LEFT JOIN companies c ON c.id = t.company_id
+          WHERE t.status <> 'resolved' AND EXISTS (SELECT 1 FROM ticket_messages m WHERE m.ticket_id = t.id AND m.external_id = $1)
+          ORDER BY t.id`,
+        [mark]
+    );
+    return result.rows;
+}
+
 // Correct how an imported requester is named, on the request and on the messages they wrote
 export async function renameImportedRequester(ticketId, oldName, newName, newEmail) {
     if (!pool) return;

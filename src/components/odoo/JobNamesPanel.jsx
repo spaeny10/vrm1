@@ -31,6 +31,7 @@ export default function JobNamesPanel({ canApply }) {
                 result.sites_named ? `${plural(result.sites_named, 'site')} named` : null,
                 result.requests_placed ? `${plural(result.requests_placed, 'request')} put on a site` : null,
                 result.requests_customer ? `${plural(result.requests_customer, 'request')} given a customer` : null,
+                result.requests_corrected ? `${plural(result.requests_corrected, 'request')} given the job’s customer` : null,
             ].filter(Boolean).join(', ') || 'Already up to date')
         } catch (err) { toast.error(err.message) } finally { setBusy(false) }
     }
