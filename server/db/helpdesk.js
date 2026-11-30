@@ -132,6 +132,19 @@ export async function getExternalTickets(source) {
     return result.rows;
 }
 
+// Correct how an imported requester is named, on the request and on the messages they wrote
+export async function renameImportedRequester(ticketId, oldName, newName, newEmail) {
+    if (!pool) return;
+    await pool.query(
+        'UPDATE tickets SET requester_name = $2, requester_email = COALESCE(requester_email, $3) WHERE id = $1',
+        [ticketId, newName, newEmail || null]
+    );
+    await pool.query(
+        'UPDATE ticket_messages SET author_name = $3 WHERE ticket_id = $1 AND author_name = $2 AND external_id IS NOT NULL',
+        [ticketId, oldName, newName]
+    );
+}
+
 // Requests a person copied over from Odoo by hand, recognised by the note they left
 export async function findHandMigratedTickets() {
     if (!pool) return [];

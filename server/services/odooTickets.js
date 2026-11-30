@@ -113,8 +113,10 @@ export function planTicketImport(ticket, messages = [], ctx = {}) {
     const isStaffEmail = (email) => !!email && (staffEmails.has(email) || staffDomains.includes(email.split('@')[1]));
 
     // ----- who it is from -----
-    const requesterEmail = norm(ticket.partner_email) || null;
-    const requesterName = ticket.partner_name || (m2oName(ticket.partner_id) || '').split(',').pop().trim() || null;
+    // For tickets that arrive by email, Odoo keeps the sender as a raw header: "Jane Smith" <jane@x.com>
+    const header = parseEmailFrom(ticket.partner_name);
+    const requesterEmail = norm(ticket.partner_email) || header.email || null;
+    const requesterName = header.name || (m2oName(ticket.partner_id) || '').split(',').pop().trim() || header.email || null;
     // A ticket raised by one of our own people is internal work, not a customer request
     const fromCustomer = !isBot && !!(requesterName || requesterEmail) && !isStaffEmail(requesterEmail);
     const creator = isBot ? 'Monitoring bot' : (m2oName(ticket.create_uid) || 'Odoo');

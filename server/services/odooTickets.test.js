@@ -120,6 +120,16 @@ test('a ticket raised by one of our own people is not treated as a customer requ
     assert.equal(p.ticket.requester_email, null);
 });
 
+test('a sender Odoo stored as a raw email header is shown by name', () => {
+    const p = planTicketImport(ticket({ partner_id: false, partner_name: '"Alex Clawson" <AClawson@becklar.com>', partner_email: false }), [], CTX);
+    assert.equal(p.ticket.requester_name, 'Alex Clawson');
+    assert.equal(p.ticket.requester_email, 'aclawson@becklar.com');
+    assert.equal(p.ticket.customer_visible, true);
+    assert.equal(p.messages[0].author_name, 'Alex Clawson');
+    const bare = planTicketImport(ticket({ partner_id: false, partner_name: 'ops@becklar.com', partner_email: false }), [], CTX);
+    assert.equal(bare.ticket.requester_name, 'ops@becklar.com');
+});
+
 test('a customer with no email can be recorded but not written to', () => {
     const p = planTicketImport(ticket({ partner_email: false }), [], CTX);
     assert.equal(p.ticket.requester_name, 'Stephanie Robles');

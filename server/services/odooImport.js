@@ -10,7 +10,7 @@
 import { ODOO_URL, ODOO_STAFF_DOMAINS } from '../config.js';
 import {
     getOdooRecords, getHelpDeskStaff, getExternalTickets, findHandMigratedTickets,
-    insertTicket, updateTicket, insertTicketMessage, insertAuditLog,
+    insertTicket, updateTicket, insertTicketMessage, insertAuditLog, renameImportedRequester,
 } from '../db.js';
 import { buildTrailerBoard } from './board.js';
 import { applyMessage } from './helpdesk.js';
@@ -20,7 +20,7 @@ import { m2oId } from './odooMap.js';
 const audit = (id, action, details) => insertAuditLog('ticket', id, action, details, 'odoo-sync').catch(() => { });
 
 export async function importOdooTickets({ maxNew = 100 } = {}) {
-    const result = { open_in_odoo: 0, imported: 0, messages_added: 0, closed: 0, flagged: 0, linked: 0, waiting: 0, errors: [] };
+    const result = { open_in_odoo: 0, imported: 0, messages_added: 0, closed: 0, flagged: 0, linked: 0, waiting: 0, repaired: 0, errors: [] };
     const [all, messages, users, staff, rows] = await Promise.all([
         getOdooRecords('helpdesk.ticket', { includeMissing: true }),
         getOdooRecords('mail.message'),
@@ -66,6 +66,11 @@ export async function importOdooTickets({ maxNew = 100 } = {}) {
                 audit(created.id, 'odoo_ticket_imported', { odoo_id: plan.external_id, messages: plan.messages.length });
                 result.imported++;
                 continue;
+            }
+            // An earlier import kept Odoo's raw "Name <email>" header as the requester's name: tidy it
+            if (mine.source === ODOO_SOURCE && /<[^>]*@[^>]*>/.test(mine.requester_name || '') && plan.ticket.requester_name && plan.ticket.requester_name !== mine.requester_name) {
+                await renameImportedRequester(mine.id, mine.requester_name, plan.ticket.requester_name, plan.ticket.requester_email);
+                result.repaired++;
             }
             // Already here: only add what Odoo has said since
             const seen = new Set(mine.message_external_ids || []);
