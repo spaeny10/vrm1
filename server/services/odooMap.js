@@ -5,6 +5,12 @@
 // ============================================================
 import { normalizeUnitName } from '../lib/util.js';
 
+// Company names are typed by hand in both systems: ignore case, punctuation and legal suffixes
+export const normalizeCompanyName = (name) => String(name ?? '').toLowerCase()
+    .replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\b(inc|incorporated|llc|l l c|co|corp|corporation|company|ltd|lp|llp)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+
 // A many2one arrives as [id, "Display name"] or false
 export const m2oId = (v) => (Array.isArray(v) && Number.isInteger(v[0]) ? v[0] : null);
 export const m2oName = (v) => (Array.isArray(v) && typeof v[1] === 'string' ? v[1] : null);

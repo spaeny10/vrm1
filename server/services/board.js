@@ -90,6 +90,7 @@ export async function buildTrailerBoard() {
             product_code: u.trailer?.product_code || null,
             asset_status: u.trailer?.status || null,
             vin: u.trailer?.vin || null,
+            odoo_vehicle_id: u.trailer?.odoo_vehicle_id ?? null,
             health,
             diagnosis,
             in_service: u.in_service,

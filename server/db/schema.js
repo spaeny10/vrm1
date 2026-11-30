@@ -891,6 +891,14 @@ export async function applySchema(client) {
         errors JSONB
       )
     `);
+        // Which Odoo record each OMNI customer, contact and trailer is. Odoo owns the
+        // names and contact details of the rows that carry one of these ids.
+        await client.query(`ALTER TABLE companies ADD COLUMN IF NOT EXISTS odoo_partner_id INTEGER`);
+        await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_companies_odoo ON companies(odoo_partner_id) WHERE odoo_partner_id IS NOT NULL`);
+        await client.query(`ALTER TABLE contacts ADD COLUMN IF NOT EXISTS odoo_partner_id INTEGER`);
+        await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_odoo ON contacts(odoo_partner_id) WHERE odoo_partner_id IS NOT NULL`);
+        await client.query(`ALTER TABLE trailers ADD COLUMN IF NOT EXISTS odoo_vehicle_id INTEGER`);
+        await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_trailers_odoo ON trailers(odoo_vehicle_id) WHERE odoo_vehicle_id IS NOT NULL`);
         console.log('  ✓ Odoo mirror tables ready');
 
         // Default retention: 90 days

@@ -5,12 +5,14 @@
 // OMNI disagree and changes neither.
 // ============================================================
 import { ODOO_ENABLED, ODOO_URL, ODOO_SYNC_MINUTES, ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT, ODOO_IMPORT_TICKETS } from '../config.js';
-import { getOdooRecords, getOdooRecordCounts, getOdooRuns, getSetting, setSetting, getExternalTickets, insertAuditLog } from '../db.js';
+import { getOdooRecords, getOdooRecordCounts, getOdooRuns, getSetting, setSetting, getExternalTickets, insertAuditLog, getJobSites } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { buildTrailerBoard } from '../services/board.js';
 import { compareFleet, DIFF_TYPES } from '../services/odooCompare.js';
-import { isRentalLine, m2oId } from '../services/odooMap.js';
-import { runOdooSync, odooSyncRunning, TICKET_IMPORT_SETTING } from '../services/odooSync.js';
+import { isRentalLine, m2oId, m2oName, plateToUnit, odooStateInfo, isTrailerVehicle } from '../services/odooMap.js';
+import { normalizeUnitName } from '../lib/util.js';
+import { runOdooSync, odooSyncRunning, TICKET_IMPORT_SETTING, CUSTOMER_SYNC_SETTING } from '../services/odooSync.js';
+import { buildCustomerPlan, applyCustomerPlan } from '../services/odooApply.js';
 import { importOdooTickets } from '../services/odooImport.js';
 import { ODOO_SOURCE } from '../services/odooTickets.js';
 
@@ -50,14 +52,15 @@ app.get('/api/odoo/status', async (req, res) => {
 app.get('/api/odoo/fleet-diff', async (req, res) => {
     try {
         if (!ODOO_ENABLED) return res.json({ enabled: false });
-        const [rows, vehicles, partners, lines, orders] = await Promise.all([
+        const [rows, vehicles, partners, lines, orders, sites] = await Promise.all([
             buildTrailerBoard(),
             getOdooRecords('fleet.vehicle'),
             getOdooRecords('res.partner'),
             getOdooRecords('sale.order.line'),
             getOdooRecords('sale.order'),
+            getJobSites(),
         ]);
-        const result = compareFleet({ rows, vehicles, partners, modelName: ODOO_TRAILER_MODEL });
+        const result = compareFleet({ rows, vehicles, partners, sites, modelName: ODOO_TRAILER_MODEL });
         const rentalLines = lines.filter(l => isRentalLine(l, ODOO_RENTAL_PRODUCT));
         const customers = new Set();
         const partnerById = new Map(partners.map(p => [p.id, p]));
@@ -78,6 +81,69 @@ app.get('/api/odoo/fleet-diff', async (req, res) => {
             omni: {
                 on_rent: rows.filter(r => r.rental).length,
                 with_customer: rows.filter(r => r.customer).length,
+            },
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// What following Odoo would change right now: customers and contacts to add or bring in
+// line, trailers to tie to their Odoo vehicle, and sites that would get a customer.
+app.get('/api/odoo/customers-plan', async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.json({ enabled: false });
+        const plan = await buildCustomerPlan();
+        const on = (await getSetting(CUSTOMER_SYNC_SETTING, 'off')) === 'on';
+        res.json({
+            enabled: true,
+            following: on,
+            pending: plan.pending,
+            linked_companies: plan.linked_companies,
+            companies: plan.customers.companies.filter(c => c.action !== 'none').map(c => ({ action: c.action, name: c.fields.name || c.name, changes: c.action === 'update' ? Object.keys(c.fields) : undefined })),
+            contacts: plan.customers.contacts.filter(c => c.action !== 'none').map(c => ({ action: c.action, name: c.fields.name || null })),
+            sites: plan.sites,
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Start or stop following Odoo for customers, contacts, trailer links and site customers.
+// Starting applies everything waiting, whatever its size: the person has just reviewed it.
+app.post('/api/odoo/customers-apply', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.status(400).json({ error: 'Odoo is not set up' });
+        const on = req.body?.on !== false;
+        const actor = req.user?.display_name || req.user?.username || 'someone';
+        await setSetting(CUSTOMER_SYNC_SETTING, on ? 'on' : 'off');
+        insertAuditLog('settings', null, on ? 'odoo_customer_sync_started' : 'odoo_customer_sync_paused', {}, actor).catch(() => { });
+        if (!on) return res.json({ following: false, result: null });
+        const result = await applyCustomerPlan(await buildCustomerPlan(), { actor: `odoo-sync (${actor})` });
+        res.json({ following: true, result });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// What Odoo says about one trailer, for the trailer page. Never includes money.
+app.get('/api/odoo/vehicle', async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.json({ enabled: false });
+        const unit = normalizeUnitName(req.query.unit);
+        if (!unit) return res.json({ enabled: true, vehicle: null });
+        const [vehicles, partners] = await Promise.all([getOdooRecords('fleet.vehicle'), getOdooRecords('res.partner')]);
+        const matches = vehicles.filter(v => isTrailerVehicle(v, ODOO_TRAILER_MODEL) && plateToUnit(v.license_plate) === unit);
+        if (matches.length !== 1) return res.json({ enabled: true, vehicle: null, ambiguous: matches.length > 1 });
+        const v = matches[0];
+        const driver = partners.find(p => p.id === m2oId(v.driver_id));
+        res.json({
+            enabled: true,
+            vehicle: {
+                id: v.id, plate: v.license_plate, vin: v.vin_sn || null, location: v.location || null,
+                status: odooStateInfo(m2oName(v.state_id)).label,
+                customer: m2oName(driver?.commercial_partner_id) ?? m2oName(v.driver_id),
+                url: `${ODOO_URL.replace(/\/+$/, '')}/odoo/fleet/${v.id}`,
             },
         });
     } catch (err) {

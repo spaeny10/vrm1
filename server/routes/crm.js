@@ -45,10 +45,14 @@ app.post('/api/companies', requireRole('admin', 'technician'), async (req, res) 
 
 app.put('/api/companies/:id', requireRole('admin', 'technician'), async (req, res) => {
     try {
-        const updated = await updateCompany(parseInt(req.params.id), req.body);
-        if (!updated) return res.status(404).json({ success: false, error: 'Company not found' });
+        const current = await getCompany(parseInt(req.params.id));
+        if (!current) return res.status(404).json({ success: false, error: 'Company not found' });
+        // A customer that comes from Odoo keeps Odoo's name and address; only notes are OMNI's
+        const body = current.odoo_partner_id != null ? { notes: req.body.notes } : { ...req.body };
+        delete body.odoo_partner_id;
+        const updated = await updateCompany(current.id, body) || current;
         const actor = req.user ? req.user.display_name : 'system';
-        insertAuditLog('company', updated.id, 'company_updated', { fields: Object.keys(req.body) }, actor).catch(() => { });
+        insertAuditLog('company', updated.id, 'company_updated', { fields: Object.keys(body) }, actor).catch(() => { });
         res.json({ success: true, company: updated });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
@@ -80,8 +84,12 @@ app.post('/api/companies/:id/contacts', requireRole('admin', 'technician'), asyn
 
 app.put('/api/contacts/:id', requireRole('admin', 'technician'), async (req, res) => {
     try {
-        const updated = await updateContact(parseInt(req.params.id), req.body);
-        if (!updated) return res.status(404).json({ success: false, error: 'Contact not found' });
+        const current = await getContactById(parseInt(req.params.id));
+        if (!current) return res.status(404).json({ success: false, error: 'Contact not found' });
+        // A contact that comes from Odoo keeps Odoo's name, title, phone and email
+        const body = current.odoo_partner_id != null ? { is_primary: req.body.is_primary } : { ...req.body };
+        delete body.odoo_partner_id;
+        const updated = await updateContact(current.id, body) || current;
         res.json({ success: true, contact: updated });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });

@@ -8,13 +8,17 @@
 // ============================================================
 import { normalizeUnitName } from '../lib/util.js';
 import { isShopName } from './roster.js';
-import { m2oId, m2oName, plateToUnit, odooStateInfo, isTrailerVehicle } from './odooMap.js';
+import { m2oId, m2oName, plateToUnit, odooStateInfo, isTrailerVehicle, normalizeCompanyName } from './odooMap.js';
+import { locationCheck } from './odooCustomers.js';
+
+export { normalizeCompanyName };
 
 // In the order they matter: money first, then records to fix, then gaps a later sync fills in
 export const DIFF_TYPES = {
     leased_no_rental: 'Leased in Odoo, no rental in OMNI',
     rental_not_leased: 'On rent in OMNI, not leased in Odoo',
     customer_differs: 'Different customer',
+    location_differs: 'Different place',
     in_odoo_not_registered: 'In Odoo, not in OMNI',
     registered_not_in_odoo: 'In OMNI, not in Odoo',
     duplicate_plate: 'Two Odoo vehicles, one unit',
@@ -26,11 +30,6 @@ const TYPE_ORDER = Object.keys(DIFF_TYPES);
 
 const WITH_CUSTOMER = new Set(['delivered', 'billing', 'called_off']);
 const cleanVin = (v) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-// Company names are typed by hand in both systems: ignore case, punctuation and legal suffixes
-export const normalizeCompanyName = (name) => String(name ?? '').toLowerCase()
-    .replace(/&/g, ' and ').replace(/[^a-z0-9 ]+/g, ' ')
-    .replace(/\b(inc|incorporated|llc|l l c|co|corp|corporation|company|ltd|lp|llp)\b/g, ' ')
-    .replace(/\s+/g, ' ').trim();
 
 function odooSide(v, partners) {
     const driver = partners.get(m2oId(v.driver_id));
@@ -57,8 +56,10 @@ function omniSide(row) {
 // rows:     OMNI fleet board rows (buildTrailerBoard)
 // vehicles: Odoo fleet.vehicle records
 // partners: Odoo res.partner records (for the vehicles' customers)
-export function compareFleet({ rows = [], vehicles = [], partners = [], modelName = 'BV1305' } = {}) {
+// sites:    OMNI job sites (for their addresses), optional
+export function compareFleet({ rows = [], vehicles = [], partners = [], sites = [], modelName = 'BV1305' } = {}) {
     const partnerById = new Map(partners.map(p => [p.id, p]));
+    const siteById = new Map(sites.map(s => [s.id, s]));
     const diffs = [];
     const add = (type, unit, odoo, omni) => diffs.push({ type, unit, odoo: odoo || null, omni: omni || null });
 
@@ -111,6 +112,9 @@ export function compareFleet({ rows = [], vehicles = [], partners = [], modelNam
         // neither claims the trailer is out earning, so Odoo saying "not leased" agrees
         if (info.expectsRental === false && onRent && WITH_CUSTOMER.has(onRent.rental.status)) add('rental_not_leased', unit, odoo, omni);
         if (odoo.vin && omni.vin && cleanVin(odoo.vin) !== cleanVin(omni.vin)) add('vin_mismatch', unit, odoo, omni);
+        // Odoo's location names a different state from the site OMNI has the trailer on
+        if (info.expectsRental !== false && row.site && !row.site.is_hq
+            && locationCheck(v.location, siteById.get(row.site.id) || row.site) === 'differ') add('location_differs', unit, odoo, omni);
         if (odoo.customer && info.expectsRental !== false) {
             if (!omni.customer) add('customer_missing', unit, odoo, omni);
             else if (normalizeCompanyName(omni.customer) !== normalizeCompanyName(odoo.customer)) add('customer_differs', unit, odoo, omni);

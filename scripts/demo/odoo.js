@@ -59,6 +59,8 @@ const OVERRIDE = {
     'BV-106': { person: true },                                // the "driver" is a person, not the company
     'BV-123': { state: STATES.demo },
     'BV-207': { state: STATES.maint },
+    // Leased, but Odoo has it in another state from the site OMNI's GPS puts it on
+    'BV-204': { state: STATES.leased, driver: 'summit', location: '1861 W Casino Dr, Laughlin, NV 89029' },
 }
 // Shop, test and replaced units are not in Odoo's fleet at all
 const NOT_IN_ODOO = /BAD|RMA|tester|BV-208|BV-211|BV-124/i
@@ -78,7 +80,7 @@ for (const t of TRAILERS) {
         // Odoo has the VIN for about half the fleet; one was typed wrong
         vin_sn: t.seed > 0.4 ? (t.unit === 'BV-114' ? '1BV1305-TYPO' : `1bv1305 ${String(t.vrmId).slice(-5)}`) : false,
         driver_id: driver, model_id: MODEL, state_id: state,
-        location: site ? (site.hq ? 'Jet stream HQ' : `${site.name} - ${site.address}`) : false,
+        location: o.location || (site ? (site.hq ? 'Jet stream HQ' : `${site.name} - ${site.address}`) : false),
         active: true, write_date: STAMP,
     })
 }

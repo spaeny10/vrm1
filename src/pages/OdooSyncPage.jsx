@@ -1,10 +1,11 @@
 import { useCallback, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useApiPolling } from '../hooks/useApiPolling'
 import { apiGet, apiPost } from '../api/vrm'
 import { useAuth } from '../components/AuthProvider'
 import { useToast } from '../components/ToastProvider'
-import { Page, Card, Stats, Stat, Chips, Badge, Empty, AllClear, Loading, Icon, KV } from '../ui'
+import { Page, Card, Stats, Stat, Chips, Seg, Badge, Empty, AllClear, Loading, Icon, KV } from '../ui'
+import CustomersPanel from '../components/odoo/CustomersPanel'
 import { fmtAgo, fmtDateTime, plural } from '../ui/format'
 
 // Odoo is the source for customers, subscriptions and fleet status.
@@ -12,7 +13,7 @@ import { fmtAgo, fmtDateTime, plural } from '../ui/format'
 // disagree about the fleet. It changes nothing in either system.
 
 const TONE = {
-    leased_no_rental: 'crit', rental_not_leased: 'warn', customer_differs: 'warn', duplicate_plate: 'warn',
+    leased_no_rental: 'crit', rental_not_leased: 'warn', customer_differs: 'warn', location_differs: 'warn', duplicate_plate: 'warn',
     unparseable_plate: 'warn', in_odoo_not_registered: 'info', registered_not_in_odoo: 'info',
     customer_missing: 'plain', vin_mismatch: 'plain',
 }
@@ -23,6 +24,7 @@ const HELP = {
     in_odoo_not_registered: 'Trailers in Odoo’s fleet that OMNI has no record of.',
     registered_not_in_odoo: 'Trailers in OMNI that Odoo’s fleet does not list.',
     customer_differs: 'The two systems name different customers for the same trailer.',
+    location_differs: 'Odoo’s location for the trailer names a different state from the site OMNI has it on. Either the trailer has moved and one system was not updated, or its GPS position is old.',
     customer_missing: 'Odoo knows the customer; OMNI has none on the trailer’s rental or site yet.',
     vin_mismatch: 'Both systems have a VIN for the trailer and they are not the same.',
     duplicate_plate: 'Two Odoo vehicles resolve to the same unit number, so neither can be matched. Fix the plates in Odoo.',
@@ -39,17 +41,23 @@ export default function OdooSyncPage() {
     const [filter, setFilter] = useState('all')
     const [syncing, setSyncing] = useState(false)
     const [switching, setSwitching] = useState(false)
+    // ?view=customers opens straight on the customers view, so other pages can link to it
+    const [params, setParams] = useSearchParams()
+    const view = params.get('view') === 'customers' ? 'customers' : 'fleet'
+    const setView = (v) => setParams(v === 'customers' ? { view: v } : {}, { replace: true })
 
     const statusFn = useCallback(() => apiGet('/odoo/status'), [])
     const diffFn = useCallback(() => apiGet('/odoo/fleet-diff'), [])
     const { data: status, loading, refetch: refetchStatus } = useApiPolling(statusFn, 60000)
     const { data: diff, refetch: refetchDiff } = useApiPolling(diffFn, 120000)
+    const planFn = useCallback(() => apiGet('/odoo/customers-plan'), [])
+    const { data: plan, refetch: refetchPlan } = useApiPolling(planFn, 120000)
 
     const syncNow = async () => {
         setSyncing(true)
         try {
             const { run } = await apiPost('/odoo/sync')
-            await Promise.all([refetchStatus(), refetchDiff()])
+            await Promise.all([refetchStatus(), refetchDiff(), refetchPlan()])
             if (run.status === 'ok') toast.success('Synced with Odoo')
             else toast.error(run.errors?.[0]?.message || 'The sync did not finish cleanly')
         } catch (err) { toast.error(err.message) } finally { setSyncing(false) }
@@ -129,7 +137,12 @@ export default function OdooSyncPage() {
 
                     <div className="grid-main">
                         <div className="stack">
-                            <div>
+                            <div><Seg value={view} onChange={setView} options={[
+                                { key: 'fleet', label: `Fleet differences${s.total ? ` (${s.total})` : ''}` },
+                                { key: 'customers', label: `Customers and sites${plan?.pending?.total ? ` (${plan.pending.total})` : ''}` },
+                            ]} /></div>
+                            {view === 'customers' && <CustomersPanel plan={plan?.enabled ? plan : null} canApply={canSync} onChanged={() => Promise.all([refetchPlan(), refetchDiff(), refetchStatus()])} />}
+                            {view === 'fleet' && <div>
                                 <div className="toolbar"><Chips value={filter} onChange={setFilter} options={chipOptions} /></div>
                                 <Card flush>
                                     {filter !== 'all' && (HELP[filter] || filter === 'aside') && (
@@ -141,7 +154,7 @@ export default function OdooSyncPage() {
                                         ? (filter === 'all' ? <AllClear>Odoo and OMNI agree about every trailer.</AllClear> : <Empty compact>None.</Empty>)
                                         : <div className="list">{shown.map((d, i) => <DiffRow key={`${d.type}-${d.unit}-${i}`} d={d} label={types[d.type]} />)}</div>}
                                 </Card>
-                            </div>
+                            </div>}
                         </div>
 
                         <div className="stack">
@@ -180,6 +193,7 @@ export default function OdooSyncPage() {
                                     ['Customers and contacts', status.records['res.partner']?.present ?? 0],
                                     (status.records['fleet.vehicle']?.missing || 0) > 0 && ['Removed from Odoo', status.records['fleet.vehicle'].missing],
                                     last?.counts?.help_desk && ['Help desk', helpDeskLine(last.counts.help_desk)],
+                                    last?.counts?.customer_sync && ['Customers and sites', last.counts.customer_sync.waiting_for_review ? `${plural(last.counts.customer_sync.pending, 'change')} waiting for review` : last.counts.customer_sync.applied ? 'Updated' : 'Up to date'],
                                 ]} />
                                 <div className="faint" style={{ fontSize: 12.5, marginTop: 10 }}>OMNI reads from Odoo and never changes anything there.</div>
                             </Card>

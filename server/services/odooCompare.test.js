@@ -158,6 +158,14 @@ test('trucks and other vehicles in Odoo are ignored', () => {
     assert.deepEqual(types(r), []);
 });
 
+test('a trailer Odoo places in another state from its OMNI site is a difference', () => {
+    const r = compareFleet({
+        vehicles: [vehicle('25-632', LEASED, { location: '1861 W Casino Dr, Laughlin, NV 89029' }), vehicle('24-510', LEASED, { location: 'Englewood, CO 80112' }), vehicle('24-508', LEASED, { location: 'WSU Wilks Stadium' })],
+        rows: [onRent('Trailer 632', { site: { id: 88, name: 'Andover, Kansas' } }), onRent('Trailer 510'), onRent('Trailer 508', { site: { id: 14, name: 'Wichita, Kansas #14' } })],
+    });
+    assert.deepEqual(types(r), ['location_differs:632']);
+});
+
 test('differences come back with the costly ones first', () => {
     const r = compareFleet({
         vehicles: [vehicle('24-504', LEASED, { driver_id: [40, 'Crossland Construction Company, Inc.'] }), vehicle('24-510', LEASED), vehicle('24-517', STANDBY)],

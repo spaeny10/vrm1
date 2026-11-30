@@ -69,6 +69,90 @@ export async function getOdooRecordCounts() {
     return Object.fromEntries(r.rows.map(x => [x.model, { present: x.present, missing: x.missing }]));
 }
 
+// ---------- customers, contacts, trailers and sites that follow Odoo ----------
+const COMPANY_FIELDS = ['name', 'address', 'city', 'state', 'zip'];
+const CONTACT_FIELDS = ['name', 'title', 'phone', 'email'];
+const pick = (fields, allowed) => allowed.filter(k => fields[k] !== undefined);
+
+export async function getCompaniesForOdoo() {
+    if (!pool) return [];
+    return (await pool.query('SELECT id, name, address, city, state, zip, odoo_partner_id FROM companies ORDER BY id')).rows;
+}
+
+export async function getContactsForOdoo() {
+    if (!pool) return [];
+    return (await pool.query('SELECT id, company_id, name, title, phone, email, odoo_partner_id FROM contacts ORDER BY id')).rows;
+}
+
+export async function createOdooCompany(partnerId, fields) {
+    const now = Date.now();
+    const r = await pool.query(
+        `INSERT INTO companies (name, address, city, state, zip, odoo_partner_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7) RETURNING *`,
+        [fields.name, fields.address ?? null, fields.city ?? null, fields.state ?? null, fields.zip ?? null, partnerId, now]
+    );
+    return r.rows[0];
+}
+
+// Link a company to its Odoo partner and bring the Odoo-owned fields in line.
+// Returns the values those fields had before.
+export async function updateOdooCompany(id, partnerId, fields) {
+    const cols = pick(fields, COMPANY_FIELDS);
+    const before = (await pool.query(`SELECT ${COMPANY_FIELDS.join(', ')}, odoo_partner_id FROM companies WHERE id = $1`, [id])).rows[0];
+    if (!before) return null;
+    await pool.query(
+        `UPDATE companies SET odoo_partner_id = $2, updated_at = $3${cols.map((k, i) => `, ${k} = $${i + 4}`).join('')} WHERE id = $1`,
+        [id, partnerId, Date.now(), ...cols.map(k => fields[k])]
+    );
+    return Object.fromEntries(cols.map(k => [k, before[k]]));
+}
+
+export async function createOdooContact(companyId, partnerId, fields) {
+    const r = await pool.query(
+        `INSERT INTO contacts (company_id, name, title, phone, email, is_primary, odoo_partner_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, false, $6, $7) RETURNING *`,
+        [companyId, fields.name, fields.title ?? null, fields.phone ?? null, fields.email ?? null, partnerId, Date.now()]
+    );
+    return r.rows[0];
+}
+
+export async function updateOdooContact(id, partnerId, fields) {
+    const cols = pick(fields, CONTACT_FIELDS);
+    const before = (await pool.query(`SELECT ${CONTACT_FIELDS.join(', ')} FROM contacts WHERE id = $1`, [id])).rows[0];
+    if (!before) return null;
+    await pool.query(
+        `UPDATE contacts SET odoo_partner_id = $2${cols.map((k, i) => `, ${k} = $${i + 3}`).join('')} WHERE id = $1`,
+        [id, partnerId, ...cols.map(k => fields[k])]
+    );
+    return Object.fromEntries(cols.map(k => [k, before[k]]));
+}
+
+// Tie a registry row to its Odoo vehicle. The VIN is only filled when the row has none.
+export async function linkTrailerToOdoo(trailerId, vehicleId, vin) {
+    // The vehicle id is unique: release it from any other row first (a renamed or re-registered unit)
+    await pool.query('UPDATE trailers SET odoo_vehicle_id = NULL WHERE odoo_vehicle_id = $1 AND id <> $2', [vehicleId, trailerId]);
+    const r = await pool.query(
+        `UPDATE trailers t SET odoo_vehicle_id = $2,
+                vin = CASE WHEN COALESCE(t.vin, '') = '' AND $3::text IS NOT NULL THEN $3 ELSE t.vin END,
+                updated_at = $4
+           FROM (SELECT id, vin, odoo_vehicle_id FROM trailers WHERE id = $1) old
+          WHERE t.id = old.id
+            AND (old.odoo_vehicle_id IS DISTINCT FROM $2 OR (COALESCE(old.vin, '') = '' AND $3::text IS NOT NULL))
+      RETURNING (COALESCE(old.vin, '') = '' AND $3::text IS NOT NULL) AS vin_filled`,
+        [trailerId, vehicleId, vin ?? null, Date.now()]
+    );
+    return r.rows[0] || null;
+}
+
+// A site only takes Odoo's customer while it has none of its own
+export async function setSiteCompanyIfEmpty(siteId, companyId) {
+    const r = await pool.query(
+        'UPDATE job_sites SET company_id = $2, updated_at = $3 WHERE id = $1 AND company_id IS NULL RETURNING id',
+        [siteId, companyId, Date.now()]
+    );
+    return r.rowCount > 0;
+}
+
 export async function startOdooRun(trigger, now = Date.now()) {
     if (!pool) return null;
     const r = await pool.query(

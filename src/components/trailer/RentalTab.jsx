@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useApiPolling } from '../../hooks/useApiPolling'
 import { fetchRentals, fetchRental } from '../../api/vrm'
 import { Card, KV, Empty, Loading, Icon } from '../../ui'
+import OdooCard from './OdooCard'
 import { fmtDate, fmtMoney, plural } from '../../ui/format'
 import {
     RentalStatusBadge, TrailerStatusBadge, RentalActionButtons, useRentalEventFlow, pricingLabel, TERM_LABELS, EVENT_LABELS,
@@ -26,6 +27,7 @@ export default function RentalTab({ siteId, row, workspace, role, onChanged }) {
 
     if (!rental) {
         return (
+            <div className="stack">
             <Card>
                 <Empty title="Not on rent">
                     <div style={{ display: 'grid', gap: 10, justifyItems: 'center' }}>
@@ -34,6 +36,8 @@ export default function RentalTab({ siteId, row, workspace, role, onChanged }) {
                     </div>
                 </Empty>
             </Card>
+            <OdooCard unit={row?.unit} />
+            </div>
         )
     }
 
@@ -67,7 +71,10 @@ export default function RentalTab({ siteId, row, workspace, role, onChanged }) {
                 <KV items={items} />
                 {rental.notes && !(isTech && rental.notes.includes('$')) && <div className="muted" style={{ marginTop: 14, fontSize: 13 }}>{rental.notes}</div>}
             </Card>
-            <RentalHistory rentalId={rental.id} isTech={isTech} key={`${rental.id}-${rental.status}`} />
+            <div className="stack">
+                <RentalHistory rentalId={rental.id} isTech={isTech} key={`${rental.id}-${rental.status}`} />
+                <OdooCard unit={row?.unit} />
+            </div>
             {flow.modal}
         </div>
     )

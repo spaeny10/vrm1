@@ -15,6 +15,7 @@ import { parseDeviceTime } from '../lib/util.js';
 import { searchReadAll, readByIds, OdooAuthError } from './odooClient.js';
 import { m2oId } from './odooMap.js';
 import { importOdooTickets } from './odooImport.js';
+import { buildCustomerPlan, applyCustomerPlan, needsReview } from './odooApply.js';
 
 const VEHICLE_FIELDS = ['name', 'license_plate', 'vin_sn', 'driver_id', 'model_id', 'state_id', 'location', 'active', 'write_date'];
 const ORDER_FIELDS = ['name', 'partner_id', 'partner_shipping_id', 'plan_id', 'subscription_state', 'start_date', 'next_invoice_date', 'end_date', 'client_order_ref', 'write_date'];
@@ -27,6 +28,7 @@ const USER_FIELDS = ['name', 'login', 'email', 'write_date'];
 const LIVE_STATES = ['3_progress', '4_paused'];
 
 export const TICKET_IMPORT_SETTING = 'odoo_ticket_import';
+export const CUSTOMER_SYNC_SETTING = 'odoo_customer_sync';
 
 let running = false;
 let lastRun = null;
@@ -109,6 +111,20 @@ export async function runOdooSync({ trigger = 'schedule' } = {}) {
             // Only referenced partners are read, so one that drops out is "no longer used", not deleted
             counts.partners = await store('res.partner', [...people, ...companies], { markMissing: false });
         });
+
+        // Customers, contacts, trailer links and site customers follow Odoo once a person has
+        // switched that on. Only from a complete read, and a big batch waits for a person.
+        const complete = vehicles && lines && orders && !errors.length && !Object.values(counts).some(c => c?.held);
+        if (complete && (await getSetting(CUSTOMER_SYNC_SETTING, 'off')) === 'on') {
+            await step('customers and sites', async () => {
+                const plan = await buildCustomerPlan();
+                if (plan.pending.total === 0) { counts.customer_sync = { applied: false, pending: 0 }; return; }
+                if (needsReview(plan)) { counts.customer_sync = { applied: false, pending: plan.pending.total, waiting_for_review: true }; return; }
+                const done = await applyCustomerPlan(plan);
+                counts.customer_sync = { applied: true, ...done };
+                for (const e of done.errors) errors.push(e);
+            });
+        }
 
         // Help desk: open tickets in BIGView's teams, their conversations, and who owns them
         if (ODOO_IMPORT_TICKETS) {

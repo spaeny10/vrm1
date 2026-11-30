@@ -58,7 +58,7 @@ export default function CustomersPage() {
     const columns = [
         {
             key: 'name', label: 'Customer', sort: c => c.name,
-            render: c => <div><span className="primary">{c.name}</span><div className="sub">{[c.city, c.state].filter(Boolean).join(', ') || '—'}</div></div>,
+            render: c => <div><span className="primary">{c.name}</span>{c.odoo_partner_id != null && <> <Badge tone="plain">Odoo</Badge></>}<div className="sub">{[c.city, c.state].filter(Boolean).join(', ') || '—'}</div></div>,
         },
         { key: 'contacts', label: 'Contacts', align: 'r', sort: c => Number(c.contact_count), render: c => <span className="num">{Number(c.contact_count) || 0}</span> },
         { key: 'sites', label: 'Sites', align: 'r', sort: c => Number(c.site_count), render: c => <span className="num">{Number(c.site_count) || 0}</span> },
@@ -99,19 +99,21 @@ export default function CustomersPage() {
     )
 }
 
-function CompanyFields({ value, set }) {
+// A customer that comes from Odoo keeps Odoo's name and address; only the notes are OMNI's
+function CompanyFields({ value, set, locked }) {
     return (
         <>
+            {locked && <div className="callout">The name and address come from Odoo. Change them there and OMNI follows on the next sync.</div>}
             <Field label="Company name">
-                <input className="input" value={value.name} onChange={e => set('name', e.target.value)} placeholder="ABC Construction LLC" autoFocus />
+                <input className="input" value={value.name} onChange={e => set('name', e.target.value)} placeholder="ABC Construction LLC" autoFocus={!locked} disabled={locked} />
             </Field>
             <Field label="Street address">
-                <input className="input" value={value.address || ''} onChange={e => set('address', e.target.value)} placeholder="123 Main St" />
+                <input className="input" value={value.address || ''} onChange={e => set('address', e.target.value)} placeholder="123 Main St" disabled={locked} />
             </Field>
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 12 }}>
-                <Field label="City"><input className="input" value={value.city || ''} onChange={e => set('city', e.target.value)} /></Field>
-                <Field label="State"><input className="input" value={value.state || ''} onChange={e => set('state', e.target.value)} maxLength={2} placeholder="TX" /></Field>
-                <Field label="ZIP"><input className="input" value={value.zip || ''} onChange={e => set('zip', e.target.value)} /></Field>
+                <Field label="City"><input className="input" value={value.city || ''} onChange={e => set('city', e.target.value)} disabled={locked} /></Field>
+                <Field label="State"><input className="input" value={value.state || ''} onChange={e => set('state', e.target.value)} maxLength={2} placeholder="TX" disabled={locked} /></Field>
+                <Field label="ZIP"><input className="input" value={value.zip || ''} onChange={e => set('zip', e.target.value)} disabled={locked} /></Field>
             </div>
             <Field label="Internal notes">
                 <textarea className="textarea" rows={2} value={value.notes || ''} onChange={e => set('notes', e.target.value)} placeholder="Billing preferences, PO requirements…" />
@@ -271,7 +273,7 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
 
             {editingInfo ? (
                 <div style={formBoxStyle} className="form">
-                    <CompanyFields value={editingInfo} set={(k, v) => setEditingInfo(f => ({ ...f, [k]: v }))} />
+                    <CompanyFields value={editingInfo} set={(k, v) => setEditingInfo(f => ({ ...f, [k]: v }))} locked={company.odoo_partner_id != null} />
                     <div className="btn-row">
                         <button className="btn primary sm" onClick={saveInfo} disabled={busy}>Save</button>
                         <button className="btn ghost sm" onClick={() => setEditingInfo(null)}>Cancel</button>
@@ -279,6 +281,7 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
                 </div>
             ) : (
                 <KV items={[
+                    company.odoo_partner_id != null && ['Source', <Badge key="o" tone="info">From Odoo</Badge>],
                     ['Address', [company.address, company.city, company.state, company.zip].filter(Boolean).join(', ') || null],
                     ['On rent', plural(onRent.length, 'trailer')],
                     !hideMoney && ['Accrued (open rentals)', fmtMoney(accrued)],
@@ -317,6 +320,7 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
                                         <div className="title">
                                             {c.name}
                                             {c.is_primary && <Badge tone="plain">Primary</Badge>}
+                                            {c.odoo_partner_id != null && <Badge tone="info">From Odoo</Badge>}
                                             {c.portal_user_id && <Badge tone="ok">Portal access</Badge>}
                                         </div>
                                         <div className="desc">{[c.title, c.phone].filter(Boolean).join(' · ') || (c.email ? null : <span className="faint">No phone or email</span>)}</div>
@@ -331,7 +335,7 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
                                         <div className="btn-row" style={{ flexShrink: 0 }}>
                                             {c.email && !c.portal_user_id && inviteFor !== c.id && <button className="btn sm" onClick={() => setInviteFor(c.id)}>Invite to portal</button>}
                                             <button className="btn ghost sm" onClick={() => setContactForm({ ...c })}>Edit</button>
-                                            {isAdmin && <button className="btn ghost sm danger" onClick={() => deleteContact(c)}>Delete</button>}
+                                            {isAdmin && c.odoo_partner_id == null && <button className="btn ghost sm danger" onClick={() => deleteContact(c)}>Delete</button>}
                                         </div>
                                     )}
                                 </div>
@@ -418,15 +422,18 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
 
 function ContactForm({ value, setValue, onSave, onCancel, busy }) {
     const set = (k, v) => setValue(f => ({ ...f, [k]: v }))
+    // A contact that comes from Odoo keeps Odoo's details; OMNI only decides who is primary
+    const locked = value.odoo_partner_id != null
     return (
         <div style={value.id ? undefined : formBoxStyle} className="form">
+            {locked && <div className="callout">These details come from Odoo. Change them there and OMNI follows on the next sync.</div>}
             <div className="form-row">
-                <Field label="Name"><input className="input" value={value.name || ''} onChange={e => set('name', e.target.value)} autoFocus placeholder="Jordan Smith" /></Field>
-                <Field label="Title"><input className="input" value={value.title || ''} onChange={e => set('title', e.target.value)} placeholder="Project manager" /></Field>
+                <Field label="Name"><input className="input" value={value.name || ''} onChange={e => set('name', e.target.value)} autoFocus={!locked} disabled={locked} placeholder="Jordan Smith" /></Field>
+                <Field label="Title"><input className="input" value={value.title || ''} onChange={e => set('title', e.target.value)} disabled={locked} placeholder="Project manager" /></Field>
             </div>
             <div className="form-row">
-                <Field label="Phone"><input className="input" value={value.phone || ''} onChange={e => set('phone', e.target.value)} placeholder="(555) 123-4567" /></Field>
-                <Field label="Email"><input className="input" type="email" value={value.email || ''} onChange={e => set('email', e.target.value)} placeholder="name@company.com" /></Field>
+                <Field label="Phone"><input className="input" value={value.phone || ''} onChange={e => set('phone', e.target.value)} disabled={locked} placeholder="(555) 123-4567" /></Field>
+                <Field label="Email"><input className="input" type="email" value={value.email || ''} onChange={e => set('email', e.target.value)} disabled={locked} placeholder="name@company.com" /></Field>
             </div>
             <label className="check">
                 <input type="checkbox" checked={!!value.is_primary} onChange={e => set('is_primary', e.target.checked)} />
