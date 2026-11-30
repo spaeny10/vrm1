@@ -1,5 +1,5 @@
 import { TRAILER_SPECS, anthropic, AI_QUERY_MODEL } from '../config.js';
-import { listAskConversations, getAskConversation, getAskMessages, createAskConversation, addAskExchange, deleteAskConversation, getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
+import { listTickets, listAskConversations, getAskConversation, getAskMessages, createAskConversation, addAskExchange, deleteAskConversation, getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
 import { embedAlerts, embedJobSites, embedMaintenanceLogs, embedPepwaveDevices, embedSiteSnapshots, generateQueryEmbedding, isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { hasVrmData, todayStr } from '../lib/util.js';
 import { aiLimiter, requireRole } from '../middleware/auth.js';
@@ -113,6 +113,23 @@ Database tables:
    status TEXT ('reserved'|'delivered'|'billing'|'called_off'|'awaiting_pickup'|'closed'|'cancelled')
    "On rent" / "billing" = status IN ('billing','called_off'). Open rentals = status NOT IN ('closed','cancelled').
 
+12. tickets — Help desk requests (problems reported by customers, the monitoring partner or our team, and requests
+   OMNI opens itself when a trailer goes offline). Columns: id SERIAL, subject TEXT,
+   status TEXT ('new'|'open'|'waiting'|'resolved'; anything but 'resolved' is OPEN), priority TEXT ('normal'|'urgent'),
+   source TEXT ('staff'|'portal'|'auto' = opened by OMNI for an outage|'odoo' = imported), trailer_unit TEXT (e.g. 'Trailer 558'),
+   site_id INTEGER (the trailer's VRM site id, = site_snapshots.site_id), trailer_id INTEGER REFERENCES trailers(id),
+   job_site_id INTEGER REFERENCES job_sites(id), company_id INTEGER REFERENCES companies(id),
+   requester_name TEXT, assignee_id INTEGER REFERENCES users(id) (users.display_name; NULL = unassigned),
+   awaiting_reply BOOLEAN (a customer is waiting on us), created_at BIGINT (ms), updated_at BIGINT (ms),
+   first_response_at BIGINT (ms), resolved_at BIGINT (ms)
+   A request about a trailer has trailer_unit / site_id set; one about a whole site has only job_site_id.
+
+13. ticket_messages — The conversation on a request. Columns: id SERIAL, ticket_id INTEGER REFERENCES tickets(id),
+   author_name TEXT, author_role TEXT ('customer'|'staff'|'system'), body TEXT, internal BOOLEAN (a team note), created_at BIGINT (ms)
+
+Also: job_sites.odoo_job_name TEXT is what the customer calls the site (the job name from Odoo, e.g. 'Havana centennial, Colorado');
+search it as well as job_sites.name when a question names a job.
+
    Energy Deficit Context:
    - A "deficit" occurs when consumed_wh > yield_wh on a given date
    - "Idle-throttled deficit": Small deficit (<1 kWh) with high EOD SOC (≥88%) and MPPT in Float/Storage (5/6)
@@ -205,9 +222,22 @@ async function askTheFleet(question, history = []) {
         } catch { }
     }
 
+    // Open help desk requests: which trailer or site, who has it, how long it has been open
+    let requestContext = '';
+    if (dbAvailable) {
+        try {
+            const open = (await listTickets({ resolvedSince: Date.now() })).filter(t => t.status !== 'resolved');
+            const days = (ms) => Math.max(0, Math.round((Date.now() - Number(ms)) / 86400000));
+            requestContext = `\n\nOpen help desk requests (${open.length}):\n` + (open.slice(0, 80).map(t =>
+                `request #${t.id}: "${String(t.subject).slice(0, 80)}" | ${t.trailer_unit || 'no trailer'} | ${t.job_site_name || 'no site'} | ${t.status}${t.priority === 'urgent' ? ', urgent' : ''} | ${t.assignee_name || 'unassigned'} | open ${days(t.created_at)}d${t.awaiting_reply ? ' | customer waiting for a reply' : ''}`
+            ).join('\n') || 'none');
+        } catch { /* answer without them */ }
+    }
+
     const liveContext = `\nCurrent live data (${new Date().toISOString()}):\n` +
         `Pepwave devices (${deviceSummary.length} total):\n${deviceSummary.join('\n')}\n\n` +
         `VRM sites (${snapshotSummary.length} total):\n${snapshotSummary.join('\n')}` +
+        requestContext +
         (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar, ${TRAILER_SPECS.battery.total_wh}Wh battery per trailer):\n${intelSummary.join('\n')}` : '') +
         maintContext;
 

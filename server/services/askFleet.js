@@ -57,7 +57,7 @@ How to write "answer":
 - Plain text only. No Markdown: no **bold**, no # headings, no backticks, no tables.
 - Start with the direct answer in one sentence. If the question asks "how many", the first words are the number.
 - Then the trailers or sites it applies to, one per line, written as "- Name: the figures that show why". Put the worst first.
-- Write every trailer and site name exactly as it appears in the data ("Trailer 5017", "Wichita, Kansas #2"), so the screen can link it. Never shorten a name to its number.
+- Write every trailer and site name exactly as it appears in the data ("Trailer 5017", "Wichita, Kansas #2"), so the screen can link it. Never shorten a name to its number. Refer to a help desk request as "request #55".
 - Say what you could not check in one short sentence at the end, only if it matters. Do not list what you would need.
 - Write the way a colleague who knows the fleet would say it: plain, specific, no filler.
 - Temperatures in °F. Keep it under 170 words.
