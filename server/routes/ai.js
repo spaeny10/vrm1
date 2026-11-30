@@ -9,8 +9,21 @@ import { dailyEnergy, dbAvailable, dbPool, gpsCache, pepwaveCache, pgvectorAvail
 import { getCachedWeather } from '../services/weather.js';
 import { answerQuestion, trendAndSky, CONTEXT_NOTES, SQL_RULES, ANSWER_RULES, RESPONSE_FORMAT } from '../services/askFleet.js';
 
-// The words of a reply, whatever other blocks the model sent with them
-const textOf = (msg) => (msg?.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+// One model call that returns the words of the reply. Current models think before they write and
+// that thinking counts against max_tokens, so the limit is the length wanted plus room to think;
+// a reply with no words in it is an error, never a blank answer.
+const THINKING_ROOM = 6000;
+async function complete({ system, user, maxTokens }) {
+    const msg = await anthropic.messages.create({
+        model: AI_QUERY_MODEL,
+        max_tokens: maxTokens + THINKING_ROOM,
+        system,
+        messages: [{ role: 'user', content: user }],
+    });
+    const text = (msg?.content || []).filter(b => b.type === 'text').map(b => b.text).join('').trim();
+    if (!text) throw new Error(msg?.stop_reason === 'refusal' ? 'The assistant declined to answer this' : 'The assistant returned nothing. Try again.');
+    return text;
+}
 
 // ============================================================
 // Natural Language Query (Claude-powered)
@@ -299,18 +312,13 @@ Consider:
 Be specific with numbers. Reference the hardware specs. Keep under 400 words.
 Respond in plain text with the section headers above.`;
 
-        const msg = await anthropic.messages.create({
-            model: AI_QUERY_MODEL,
-            max_tokens: 1200,
-            messages: [{ role: 'user', content: ctx.join('\n') }],
-            system: systemPrompt,
-        });
+        const analysis = await complete({ system: systemPrompt, user: ctx.join('\n'), maxTokens: 1200 });
 
         res.json({
             success: true,
             site_id: siteId,
             site_name: snapshot.site_name,
-            analysis: textOf(msg),
+            analysis,
             intelligence: intel,
             generated_at: new Date().toISOString(),
         });
@@ -385,15 +393,7 @@ app.post('/api/query', aiLimiter, async (req, res) => {
 
         const systemPrompt = FLEET_SCHEMA + SQL_RULES + liveContext + CONTEXT_NOTES + ANSWER_RULES + RESPONSE_FORMAT;
 
-        const ask = async (system, userText, maxTokens) => {
-            const msg = await anthropic.messages.create({
-                model: AI_QUERY_MODEL,
-                max_tokens: maxTokens,
-                system,
-                messages: [{ role: 'user', content: userText }],
-            });
-            return msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
-        };
+        const ask = (system, userText, maxTokens) => complete({ system, user: userText, maxTokens });
 
         // One read-only query, cancelled if it runs long
         const runSql = dbAvailable && dbPool ? async (sql) => {
@@ -462,16 +462,11 @@ app.post('/api/search/semantic', async (req, res) => {
                     `${i + 1}. [${r.content_type}] ${r.content_text} (similarity: ${(r.similarity * 100).toFixed(1)}%)`
                 ).join('\n');
 
-                const msg = await anthropic.messages.create({
-                    model: AI_QUERY_MODEL,
-                    max_tokens: 800,
-                    messages: [{
-                        role: 'user',
-                        content: `User query: "${query}"\n\nMost relevant fleet data:\n${resultsContext}\n\nProvide a clear, concise answer based on these search results. Use bullet points if listing items. Keep it under 150 words.`
-                    }],
+                answer = await complete({
                     system: 'You are a fleet data assistant. Provide clear answers about trailer fleet data based on semantic search results.',
+                    user: `User query: "${query}"\n\nMost relevant fleet data:\n${resultsContext}\n\nProvide a clear, concise answer based on these search results. Use bullet points if listing items. Keep it under 150 words.`,
+                    maxTokens: 800,
                 });
-                answer = textOf(msg);
             } catch (claudeErr) {
                 console.error('Claude synthesis failed:', claudeErr.message);
                 // Fall back to raw results
