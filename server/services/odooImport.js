@@ -68,7 +68,9 @@ export async function importOdooTickets({ maxNew = 100 } = {}) {
                 continue;
             }
             // An earlier import kept Odoo's raw "Name <email>" header as the requester's name: tidy it
-            if (mine.source === ODOO_SOURCE && /<[^>]*@[^>]*>/.test(mine.requester_name || '') && plan.ticket.requester_name && plan.ticket.requester_name !== mine.requester_name) {
+            const raw = /<[^>]*@[^>]*>/;
+            if (mine.source === ODOO_SOURCE && plan.ticket.requester_name
+                && ((raw.test(mine.requester_name || '') && plan.ticket.requester_name !== mine.requester_name) || raw.test(mine.requester_email || ''))) {
                 await renameImportedRequester(mine.id, mine.requester_name, plan.ticket.requester_name, plan.ticket.requester_email);
                 result.repaired++;
             }

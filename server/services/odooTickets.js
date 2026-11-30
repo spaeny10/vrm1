@@ -115,7 +115,8 @@ export function planTicketImport(ticket, messages = [], ctx = {}) {
     // ----- who it is from -----
     // For tickets that arrive by email, Odoo keeps the sender as a raw header: "Jane Smith" <jane@x.com>
     const header = parseEmailFrom(ticket.partner_name);
-    const requesterEmail = norm(ticket.partner_email) || header.email || null;
+    // ...and sometimes the email field holds the same raw header instead of a bare address
+    const requesterEmail = parseEmailFrom(ticket.partner_email).email || header.email || null;
     const requesterName = header.name || (m2oName(ticket.partner_id) || '').split(',').pop().trim() || header.email || null;
     // A ticket raised by one of our own people is internal work, not a customer request
     const fromCustomer = !isBot && !!(requesterName || requesterEmail) && !isStaffEmail(requesterEmail);

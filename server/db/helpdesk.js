@@ -136,7 +136,9 @@ export async function getExternalTickets(source) {
 export async function renameImportedRequester(ticketId, oldName, newName, newEmail) {
     if (!pool) return;
     await pool.query(
-        'UPDATE tickets SET requester_name = $2, requester_email = COALESCE(requester_email, $3) WHERE id = $1',
+        `UPDATE tickets SET requester_name = $2,
+                requester_email = CASE WHEN requester_email IS NULL OR requester_email LIKE '%<%' THEN $3 ELSE requester_email END
+          WHERE id = $1`,
         [ticketId, newName, newEmail || null]
     );
     await pool.query(

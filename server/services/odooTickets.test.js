@@ -126,6 +126,9 @@ test('a sender Odoo stored as a raw email header is shown by name', () => {
     assert.equal(p.ticket.requester_email, 'aclawson@becklar.com');
     assert.equal(p.ticket.customer_visible, true);
     assert.equal(p.messages[0].author_name, 'Alex Clawson');
+    const both = planTicketImport(ticket({ partner_id: false, partner_name: '"Alex Clawson" <aclawson@becklar.com>', partner_email: '"alex clawson" <aclawson@becklar.com>' }), [], CTX);
+    assert.equal(both.ticket.requester_email, 'aclawson@becklar.com');
+    assert.equal(both.ticket.requester_name, 'Alex Clawson');
     const bare = planTicketImport(ticket({ partner_id: false, partner_name: 'ops@becklar.com', partner_email: false }), [], CTX);
     assert.equal(bare.ticket.requester_name, 'ops@becklar.com');
 });
