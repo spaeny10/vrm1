@@ -7,6 +7,7 @@ const SUGGESTIONS = [
     'How many trailers does Acme Construction have on rent?',
     'Which sites had the most maintenance cost this month?',
     'Which trailers used the most data yesterday?',
+    'Which trailers are losing charge under overcast skies right now?',
 ]
 
 // JSON/array cells from SQL results must render as text, not React children
@@ -57,6 +58,7 @@ export default function AskModal({ onClose }) {
             {result && (
                 <div className="ask-result">
                     {result.answer}
+                    {result.note && <div className="faint" style={{ marginTop: 10, fontSize: 12.5 }}>{result.note}</div>}
                     {rows.length > 0 && (
                         <div className="table-wrap card" style={{ marginTop: 12 }}>
                             <table className="table">

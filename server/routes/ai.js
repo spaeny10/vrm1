@@ -1,11 +1,13 @@
 import { TRAILER_SPECS, anthropic } from '../config.js';
-import { getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
+import { getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
 import { embedAlerts, embedJobSites, embedMaintenanceLogs, embedPepwaveDevices, embedSiteSnapshots, generateQueryEmbedding, isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { hasVrmData, todayStr } from '../lib/util.js';
 import { aiLimiter, requireRole } from '../middleware/auth.js';
 import { computeAlerts } from '../services/alerts.js';
 import { computeTrailerIntelligence } from '../services/intelligence.js';
-import { dailyEnergy, dbAvailable, dbPool, pepwaveCache, pgvectorAvailable, snapshotCache } from '../state.js';
+import { dailyEnergy, dbAvailable, dbPool, gpsCache, pepwaveCache, pgvectorAvailable, snapshotCache } from '../state.js';
+import { getCachedWeather } from '../services/weather.js';
+import { answerQuestion, trendAndSky, CONTEXT_NOTES, SQL_RULES, ANSWER_RULES, RESPONSE_FORMAT } from '../services/askFleet.js';
 
 // ============================================================
 // Natural Language Query (Claude-powered)
@@ -331,10 +333,17 @@ app.post('/api/query', aiLimiter, async (req, res) => {
         for (const [name, device] of pepwaveCache.entries()) {
             deviceSummary.push(`${name}: ${device.online ? 'online' : 'offline'}, signal=${device.cellular?.signal_bar ?? '?'}/5, rsrp=${device.cellular?.signal?.rsrp ?? '?'}dBm, clients=${device.client_count}, usage=${device.usage_mb}MB`);
         }
+        // Where each trailer stood three hours ago, so trend questions don't need a history query
+        const earlier = new Map();
+        if (dbAvailable) {
+            try { for (const r of await getSnapshotsNear(Date.now() - 3 * 3600 * 1000)) earlier.set(r.site_id, r); } catch { /* answer without trends */ }
+        }
         const snapshotSummary = [];
         for (const [siteId, snap] of snapshotCache.entries()) {
             if (!hasVrmData(snap)) continue;
-            snapshotSummary.push(`${snap.site_name || 'Site ' + siteId}: SOC=${snap.battery_soc}%, ${snap.battery_voltage}V, solar=${snap.solar_watts}W, charge=${snap.charge_state}, dcLoad=${snap.dc_load_watts ?? '?'}W, inverter=${snap.inverter_mode ?? '?'}, mppt=${snap.mppt_state ?? '?'}`);
+            const gps = gpsCache.get(siteId);
+            const extra = trendAndSky(snap, earlier.get(siteId), gps ? getCachedWeather(gps.latitude, gps.longitude) : null);
+            snapshotSummary.push(`${snap.site_name || 'Site ' + siteId}: SOC=${snap.battery_soc}%, ${snap.battery_voltage}V, solar=${snap.solar_watts}W, charge=${snap.charge_state}, dcLoad=${snap.dc_load_watts ?? '?'}W, inverter=${snap.inverter_mode ?? '?'}, mppt=${snap.mppt_state ?? '?'}${extra ? `, ${extra}` : ''}`);
         }
 
         // Build intelligence summary from computed metrics
@@ -371,75 +380,39 @@ app.post('/api/query', aiLimiter, async (req, res) => {
             (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar, ${TRAILER_SPECS.battery.total_wh}Wh battery per trailer):\n${intelSummary.join('\n')}` : '') +
             maintContext;
 
-        const systemPrompt = FLEET_SCHEMA + liveContext + `\n\nRespond in this JSON format:\n{\n  "answer": "<human-readable answer to the question>",\n  "sql": "<optional SQL query if database lookup would help, or null>",\n  "data": null\n}\n\nIf you can answer from the live context alone, set sql to null and answer directly.\nIf a SQL query would give better/more complete data, include it. The system will execute it and ask you to refine the answer.\nAlways respond with valid JSON only, no markdown fences.`;
+        const systemPrompt = FLEET_SCHEMA + SQL_RULES + liveContext + CONTEXT_NOTES + ANSWER_RULES + RESPONSE_FORMAT;
 
-        const msg = await anthropic.messages.create({
-            model: 'claude-sonnet-4-5-20250929',
-            max_tokens: 1500,
-            messages: [{ role: 'user', content: question }],
-            system: systemPrompt,
-        });
+        const ask = async (system, userText, maxTokens) => {
+            const msg = await anthropic.messages.create({
+                model: 'claude-sonnet-4-5-20250929',
+                max_tokens: maxTokens,
+                system,
+                messages: [{ role: 'user', content: userText }],
+            });
+            return msg.content.filter(b => b.type === 'text').map(b => b.text).join('');
+        };
 
-        let parsed;
-        try {
-            let text = msg.content[0].text;
-            // Strip markdown code blocks if present
-            const codeBlockMatch = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-            if (codeBlockMatch) {
-                text = codeBlockMatch[1];
+        // One read-only query, cancelled if it runs long
+        const runSql = dbAvailable && dbPool ? async (sql) => {
+            const client = await dbPool.connect();
+            try {
+                await client.query('BEGIN TRANSACTION READ ONLY');
+                await client.query("SET LOCAL statement_timeout = '20s'");
+                const result = await client.query(sql);
+                return result.rows;
+            } finally {
+                await client.query('ROLLBACK').catch(() => { });
+                client.release();
             }
-            parsed = JSON.parse(text);
-        } catch {
-            // If Claude didn't return valid JSON, wrap the text as an answer
-            parsed = { answer: msg.content[0].text, sql: null, data: null };
-        }
+        } : null;
 
-        // If Claude generated a SQL query and DB is available, execute it
-        if (parsed.sql && dbAvailable) {
-            const sqlLower = parsed.sql.toLowerCase().trim();
-            // Safety: only allow SELECT (including CTEs starting with WITH)
-            if (!sqlLower.startsWith('select') && !sqlLower.startsWith('with')) {
-                parsed.answer += '\n⚠️ Query was blocked for safety (non-SELECT detected).';
-                parsed.sql = null;
-            } else if (dbPool) {
-                try {
-                    const client = await dbPool.connect();
-                    let result;
-                    try {
-                        await client.query('BEGIN TRANSACTION READ ONLY');
-                        await client.query("SET LOCAL statement_timeout = '8s'");
-                        result = await client.query(parsed.sql);
-                        await client.query('ROLLBACK');
-                    } catch (e) {
-                        await client.query('ROLLBACK').catch(() => { });
-                        throw e;
-                    } finally {
-                        client.release();
-                    }
-                    parsed.data = result.rows.slice(0, 50);
-
-                    // Ask Claude to refine the answer with the actual data
-                    const refinement = await anthropic.messages.create({
-                        model: 'claude-sonnet-4-5-20250929',
-                        max_tokens: 1000,
-                        messages: [{
-                            role: 'user',
-                            content: `Original question: "${question}"\n\nSQL query returned ${result.rows.length} rows:\n${JSON.stringify(result.rows.slice(0, 20), null, 2)}\n\nProvide a clear, concise answer summarizing these results. Format as plain text, use bullet points if listing items. Keep it brief.`
-                        }],
-                        system: 'You are a fleet data assistant. Provide clear, concise answers about trailer fleet data. Use bullet points for lists. Include numbers and specifics. Keep answers under 200 words.',
-                    });
-                    parsed.answer = refinement.content[0].text;
-                } catch (dbErr) {
-                    parsed.answer += `\n⚠️ SQL execution failed: ${dbErr.message}`;
-                    parsed.data = null;
-                }
-            }
-        }
+        const parsed = await answerQuestion({ question, system: systemPrompt, ask, runSql });
 
         res.json({
             success: true,
             question,
             answer: parsed.answer,
+            note: parsed.note,
             sql: parsed.sql,
             data: parsed.data,
         });

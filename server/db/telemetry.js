@@ -50,6 +50,20 @@ export async function getHistory(siteId, startTs, endTs) {
     return result.rows;
 }
 
+// Each trailer's reading closest to `at` (within `windowMs` either side), for trends.
+// Bounded by the timestamp index, so it stays fast however much history there is.
+export async function getSnapshotsNear(at, windowMs = 15 * 60 * 1000) {
+    if (!pool) return [];
+    const result = await pool.query(
+        `SELECT DISTINCT ON (site_id) site_id, battery_voltage, battery_soc, solar_watts, timestamp
+           FROM site_snapshots
+          WHERE timestamp BETWEEN $1 AND $2
+          ORDER BY site_id, abs(timestamp - $3)`,
+        [at - windowMs, at + windowMs, at]
+    );
+    return result.rows;
+}
+
 export async function getLatestSnapshots() {
     if (!pool) return [];
     // Only return snapshots from the last 30 minutes to avoid serving stale data
