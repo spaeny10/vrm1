@@ -8,7 +8,7 @@
 // request is talking about. Pure: no I/O, nothing is applied here.
 // ============================================================
 import { normalizeCompanyName } from './odooMap.js';
-import { customerResolver, pairTrailers, stateInText } from './odooCustomers.js';
+import { customerResolver, pairTrailers, stateInText, locationCheck } from './odooCustomers.js';
 import { placeWords } from './odooMatch.js';
 
 // Odoo fills the reference with "<salesperson>'s opportunity" when nobody typed one
@@ -57,8 +57,9 @@ function wordCounts(jobs) {
 }
 
 // The jobs that best fit a set of words: [{ job, common, score }] for the top score, or [].
-function bestJobs(jobs, words) {
-    const count = wordCounts(jobs);
+// counted: the jobs a word's rarity is measured over (defaults to the jobs offered).
+function bestJobs(jobs, words, counted = jobs) {
+    const count = wordCounts(counted);
     const scored = jobs.map(job => {
         const common = shared(job.words, words);
         return { job, common, score: common.reduce((n, w) => n + 1 / count(w), 0) };
@@ -80,6 +81,9 @@ const brief = (j, how) => ({ order_id: j.order_id, order_name: j.order_name, ref
 // how: 'name'  the reference and the site (or its trailers' Odoo locations) share a telling word
 //      'state' the customer's only job in that state, at their only unnamed site in that state
 //      'only'  the customer's one job, at their one site
+// Odoo's Location for a trailer describes the job Odoo thinks it is on, which is not always
+// where the trailer is: one that names another state is ignored, and a job that some site's
+// own name already points to is not moved to wherever one of its trailers has ended up.
 export function siteJobs({ subs = [], rows = [], vehicles = [], partners = [], sites = [], companies = [], modelName = 'BV1305' }) {
     const jobs = listJobs(subs);
     const customerOf = customerResolver(partners);
@@ -97,29 +101,34 @@ export function siteJobs({ subs = [], rows = [], vehicles = [], partners = [], s
     for (const site of sites) {
         if (site.is_headquarters) continue;
         const customers = new Map();
-        const own = partnerOfCompany.get(site.company_id);
-        if (own) customers.set(own.id, own.name);
-        const texts = [site.name, site.address];
+        const owner = partnerOfCompany.get(site.company_id);
+        if (owner) customers.set(owner.id, owner.name);
+        const said = [];
         for (const r of rows) {
             if (r.site?.id !== site.id) continue;
             const v = vehicleByRow.get(r.key);
-            if (!v) continue;
+            if (!v || locationCheck(v.location, site) === 'differ') continue;   // Odoo has it somewhere else: it says nothing about this site
             const c = customerOf(v.driver_id);
             if (c) customers.set(c.id, c.name);
-            if (v.location) texts.push(v.location);
+            if (v.location) said.push(v.location);
         }
         const state = stateInText(site.name) || stateInText(site.address);
-        const words = jobWords(texts.filter(Boolean).join(' '));
+        const own = jobWords([site.name, site.address].filter(Boolean).join(' '));
+        const words = jobWords([site.name, site.address, ...said].filter(Boolean).join(' '));
         for (const f of families) {
             if (![...customers].some(([id, name]) => f.jobs.some(j => j.customer_id === id || sameCompany(j.customer_name, name)))) continue;
-            f.places.push({ site, state, words, picked: null, tied: null });
+            f.places.push({ site, state, own, words, picked: null, tied: null });
         }
     }
 
     for (const f of families) {
         // 1. the words say so
+        const fitsState = (j, p) => !(j.state && p.state && j.state !== p.state);
+        // Jobs that some site's own name or address points to
+        const anchored = new Set(f.places.flatMap(p => f.jobs.filter(j => fitsState(j, p) && shared(j.words, p.own).length > 0).map(j => j.order_id)));
         for (const p of f.places) {
-            const fits = bestJobs(f.jobs.filter(j => !(j.state && p.state && j.state !== p.state)), p.words);
+            const offered = f.jobs.filter(j => fitsState(j, p) && (!anchored.has(j.order_id) || shared(j.words, p.own).length > 0));
+            const fits = bestJobs(offered, p.words, f.jobs);
             if (fits.length === 1) p.picked = brief(fits[0].job, 'name');
             else if (fits.length > 1) p.tied = fits.map(x => brief(x.job, 'name'));
         }
@@ -192,9 +201,9 @@ export function matchRequestToJob(subject, subs = []) {
         const oneCompany = fits.every(x => x.job.customer_id === fits[0].job.customer_id || sameCompany(x.job.customer_name, fits[0].job.customer_name));
         // Words nobody outside the best fits uses
         const telling = [...new Set(fits.flatMap(x => x.common))].filter(w => count(w) === fits.filter(x => x.common.includes(w)).length);
-        // With no customer named it has to be one job, and one short or everyday word is not enough to go on
+        // With no customer named, one short or everyday word is not enough to go on
         const strong = customer ? telling.length > 0
-            : fits.length === 1 && oneCompany && (telling.length >= 2 || telling.some(w => w.length >= 7 && !COMMON.has(w)));
+            : oneCompany && (telling.filter(w => !COMMON.has(w)).length >= 2 || telling.some(w => w.length >= 7 && !COMMON.has(w)));
         if (strong) return { jobs: fits.map(x => x.job), customer: customer || { id: fits[0].job.customer_id, name: fits[0].job.customer_name }, how: 'job' };
     }
     if (!customer) return null;

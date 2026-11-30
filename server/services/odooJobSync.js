@@ -46,6 +46,8 @@ export async function buildJobPlan() {
         sitesByOrder.get(j.order_id).add(s.site_id);
     }
     const siteById = new Map(sites.map(s => [s.id, s]));
+    const trailersAt = new Map();
+    for (const r of rows) if (r.site?.id != null) trailersAt.set(r.site.id, (trailersAt.get(r.site.id) || 0) + 1);
     const companyByPartner = new Map(companies.filter(c => c.odoo_partner_id != null).map(c => [c.odoo_partner_id, c]));
     const requests = [];
     for (const t of tickets) {
@@ -53,12 +55,17 @@ export async function buildJobPlan() {
         if (marks.has(SITE_MARK)) continue;                 // placed before, and a person has taken the site off since
         const m = matchRequestToJob(t.subject, subs);
         if (!m) continue;
-        const places = new Set(m.jobs.flatMap(j => [...(sitesByOrder.get(j.order_id) || [])]));
-        const site = places.size === 1 ? siteById.get([...places][0]) : null;
+        // Where the job is. Two jobs that fit equally only count when they are on the same sites;
+        // a job OMNI has split over several sites goes to the one with the most trailers.
+        const sets = m.jobs.map(j => [...(sitesByOrder.get(j.order_id) || [])].sort((a, b) => a - b).join(',')).filter(Boolean);
+        const settled = new Set(sets).size === 1 && (m.jobs.length === 1 || sets.length === m.jobs.length);
+        const places = settled ? sets[0].split(',').map(Number).sort((a, b) => (trailersAt.get(b) || 0) - (trailersAt.get(a) || 0) || a - b) : [];
+        const site = places.length ? siteById.get(places[0]) : null;
+        const also = places.slice(1).map(id => siteById.get(id)?.name).filter(Boolean);
         const company = companyByPartner.get(m.customer.id) || m.jobs.map(j => companyByPartner.get(j.customer_id)).find(Boolean) || null;
-        const job = m.jobs.length === 1 ? m.jobs[0] : null;
+        const job = m.jobs.length === 1 || settled ? m.jobs[0] : null;
         const base = { ticket_id: t.id, subject: t.subject, updated_at: t.updated_at, customer: m.customer.name, job: job?.ref || null, order_name: job?.order_name || null, how: m.how };
-        if (site) requests.push({ ...base, site_id: site.id, site_name: site.name, company_id: site.company_id ?? company?.id ?? null });
+        if (site) requests.push({ ...base, site_id: site.id, site_name: site.name, also, company_id: site.company_id ?? company?.id ?? null });
         else if (company && t.company_id == null && !marks.has(CUSTOMER_MARK)) requests.push({ ...base, site_id: null, site_name: null, company_id: company.id });
     }
 
@@ -83,7 +90,7 @@ export async function applyJobPlan(plan, { actor = 'odoo-sync' } = {}) {
         try {
             const from = r.job ? `the Odoo job "${r.job}"${r.order_name ? ` (${r.order_name})` : ''}` : `the customer named in the subject`;
             const body = r.site_id
-                ? `Site set to ${r.site_name} from ${from}. Change the site on this request if that is wrong.`
+                ? `Site set to ${r.site_name} from ${from}.${r.also?.length ? ` OMNI has that job on ${r.also.length + 1} sites (also ${r.also.join(', ')}); this is the one with the most trailers.` : ''} Change the site on this request if that is wrong.`
                 : `Customer set to ${r.customer} from ${from}. OMNI doesn't know which site that job is yet.`;
             // The mark goes in first: it is what stops a second run doing this again
             const marked = await insertTicketMessage(r.ticket_id, { external_id: r.site_id ? SITE_MARK : CUSTOMER_MARK, author_role: 'system', internal: true, body });

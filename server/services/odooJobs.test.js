@@ -55,19 +55,26 @@ const SITES = [
     { id: 21, name: 'North Charleston, South Carolina', company_id: 140 },
     { id: 22, name: 'Berkeley County, South Carolina', company_id: 140 },
     { id: 23, name: 'Bentonville, Arkansas #2', company_id: 140 },
+    { id: 24, name: 'Andover, Kansas', company_id: null },
+    { id: 25, name: 'Colorado Springs, Colorado #4', company_id: 140 },
+    { id: 26, name: 'Fort Myers, Florida #1', company_id: null },
     { id: 30, name: 'Chi Chil Tah / Chéchʼiltah, New Mexico #2', company_id: 141 },
     { id: 31, name: 'Wichita, Kansas #2', company_id: null },
     { id: 32, name: 'Ford County, Kansas', company_id: 143 },
     { id: 33, name: 'Henderson, Nevada', company_id: 145 },
     { id: 34, name: 'Wichita, Kansas #14', company_id: 146 },
 ];
-const ROWS = [row(550, 19), row(551, 20), row(620, 31), row(508, 34), row(536, 1)];
+const ROWS = [row(550, 19), row(551, 20), row(620, 31), row(508, 34), row(536, 1), row(514, 24), row(537, 24), row(516, 25), row(528, 26)];
 const VEHICLES = [
     vehicle(550, GARRETT, 'Powers Place'),               // Odoo's location for the trailer names the job
     vehicle(551, GARRETT, 'Colorado Springs'),
     vehicle(620, CONCO, 'Hotel Indigo'),
     vehicle(508, CROSSLAND, 'WSU Wilks stadium'),
     vehicle(536, GARRETT, 'Lo Hi'),                      // in the yard: says nothing about any site
+    vehicle(514, GARRETT, 'Havanah'),                    // moved; Odoo still has the old job
+    vehicle(537, GARRETT, '2777 Zuni St, Denver, CO 80211'),
+    vehicle(516, GARRETT, 'Havanah'),
+    vehicle(528, GARRETT, '11486 Somerstone Drive Colorado Springs, CO'),
 ];
 const found = siteJobs({ subs: SUBS, rows: ROWS, vehicles: VEHICLES, partners: PARTNERS, sites: SITES, companies: COMPANIES });
 const jobAt = (id) => found.sites.find(s => s.site_id === id)?.job_name ?? null;
@@ -125,6 +132,14 @@ test('the yard never gets a job name, and a job with no site is listed', () => {
     assert.equal(found.unplaced.some(j => j.ref === 'Lo Hi Denver'), false);
 });
 
+test('a trailer that has moved does not take its old job with it', () => {
+    assert.equal(jobAt(24), null);              // "Havanah" and a Denver address, on a Kansas site: Havana is Centennial, Lo Hi is Denver
+    assert.equal(jobAt(25), null);              // "Havanah" on a Colorado Springs site: Havana is still Centennial
+    assert.equal(jobAt(26), null);              // Odoo has this trailer in Colorado; the site is in Florida
+    assert.equal(jobAt(17), 'Havana centennial, Colorado');
+    assert.ok(found.ambiguous.some(a => a.site_id === 25));
+});
+
 test('a job naming another state is not this site’s job', () => {
     const subs = build([sub(SLAM, 'Laughlin Laydown Yard NV')]);
     const sites = [{ id: 5, name: 'Wichita, Kansas #1', company_id: 145 }];
@@ -167,6 +182,19 @@ test('two jobs that fit equally come back together, for the caller to see if the
     const m = match('Garrett - Colorado Springs');
     assert.equal(m.how, 'job');
     assert.equal(m.jobs.length, 2);
+});
+
+test('two orders for the same job fit equally and both come back, customer named or not', () => {
+    const subs = build([
+        sub(CHEROKEE, 'PO# 1925120140 / Chi Chil’Tah Vanderwagen, NM 1BVT'),
+        sub(CHEROKEE, 'additional unit / Chi Chil’Tah Vanderwagen'),
+        sub(CROSSLAND, '24KS37 - Wilks Stadium WSU'),
+        sub(CROSSLAND, 'Celina HS Football Stadium - Job # 25TX08'),
+    ]);
+    const m = matchRequestToJob('EYE2783 - CCRC - CCT Vanderwagen', subs);
+    assert.equal(m.jobs.length, 2);
+    assert.equal(m.customer.name, CHEROKEE.name);
+    assert.equal(matchRequestToJob('Stadium lights', subs), null);
 });
 
 test('two different customers in one subject: no guess', () => {
