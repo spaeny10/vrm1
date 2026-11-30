@@ -36,14 +36,19 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
                FROM site_snapshots
               WHERE timestamp >= $1 AND solar_yield_today IS NOT NULL
              WINDOW w AS (PARTITION BY site_id ORDER BY timestamp)
+         ), c AS (
+             -- when the counter last moved before this reading: it comes through in steps, hours apart
+             SELECT s.*, MAX(CASE WHEN pyt IS NULL OR yt <> pyt THEN ts END)
+                          OVER (PARTITION BY site_id ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS moved_at
+               FROM s
          ), inc AS (
-             SELECT site_id, ts, yt, GREATEST((ts - pts) / 3600000.0, 0.1) AS hours,
+             SELECT site_id, ts, yt, LEAST(GREATEST((ts - COALESCE(moved_at, pts)) / 3600000.0, 0.1), 14) AS hours,
                     CASE WHEN pyt IS NULL OR ts - pts > 26 * 3600000 THEN 0
                          WHEN yt >= pyt THEN yt - pyt
                          WHEN yy IS NOT NULL AND pyy IS NOT NULL AND yy <> pyy THEN yt + GREATEST(0, yy - pyt)
                          WHEN yy IS NULL AND yt < 0.5 * pyt THEN yt
                          ELSE 0 END AS kwh
-               FROM s
+               FROM c
          ), day AS (
              SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date,
                     ROUND((SUM(LEAST(kwh, $2 * hours)) * 1000)::numeric, 1) AS wh, COUNT(*) AS readings,

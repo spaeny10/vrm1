@@ -376,9 +376,9 @@ async function start() {
         // once recorded as the last counter reading, which is wrong for a trailer whose counter resets
         // mid-day), then yesterday and today on every start, which also covers the time the server was down.
         try {
-            const first = (await getSetting('daily_yield_recounted_v2', 'no')) !== 'yes';
+            const first = (await getSetting('daily_yield_recounted_v3', 'no')) !== 'yes';
             const changed = await recomputeDailyYield(first ? 14 : 1);
-            if (first) await setSetting('daily_yield_recounted_v2', 'yes');
+            if (first) await setSetting('daily_yield_recounted_v3', 'yes');
             console.log(`  Daily solar recounted from readings: ${changed.length} day${changed.length === 1 ? '' : 's'} corrected${first ? ' (two-week recount)' : ''}`);
         } catch (err) {
             console.error('  Daily solar recount failed:', err.message);

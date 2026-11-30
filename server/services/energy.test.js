@@ -10,7 +10,7 @@ setDbAvailable?.(false);
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 // One reading, then an hour passes
-const read = (id, yt, yy) => { updateDailyEnergy(id, `Trailer ${id}`, yt, null, 26.8, null, null, null, null, yy); const t = yieldTracker.get(id); if (t) t.at -= 3600000; };
+const read = (id, yt, yy) => { updateDailyEnergy(id, `Trailer ${id}`, yt, null, 26.8, null, null, null, null, yy); const t = yieldTracker.get(id); if (t) { t.at -= 3600000; t.changedAt -= 3600000; } };
 
 test('between two readings, what came in is how far the counter rose', () => {
     near(yieldIncrement({ yt: 0.61, yy: 2.36 }, { yt: 0.68, yy: 2.36 }), 0.07);
@@ -34,11 +34,17 @@ test('with no "yesterday" figure, only a clear drop is read as a reset', () => {
     assert.equal(yieldIncrement({ yt: 1.8, yy: null }, { yt: 1.7, yy: null }), 0);
 });
 
-test('more than the panels could make in the time is a bad reading and is cut down', () => {
+test('more than the panels could make since the counter last moved is a bad reading and is cut down', () => {
     const got = yieldIncrement({ yt: 0.5, yy: 2 }, { yt: 9.5, yy: 2 }, 5 / 60);
     assert.ok(got < 0.25, `kept ${got}`);
-    // ...but a long gap between readings is allowed what the panels could make in that gap
-    near(yieldIncrement({ yt: 0.5, yy: 2 }, { yt: 2.5, yy: 2 }, 4), 2);
+});
+
+test('the counter comes through in steps hours apart: a big step after hours of no change is real sun', () => {
+    // Trailer 599: 0.53 at 15:58, unchanged for five hours of readings, then 1.94. Readings are 5 minutes apart.
+    near(yieldIncrement({ yt: 0.53, yy: 2.13 }, { yt: 1.94, yy: 2.13 }, 5, 5 / 60), 1.41);
+    // ...but however long it has been flat, one step is never more than a day of sun on these panels
+    const got = yieldIncrement({ yt: 0.5, yy: 2 }, { yt: 40, yy: 2 }, 20, 5 / 60);
+    assert.ok(got < 28, `kept ${got}`);
 });
 
 test('nothing to compare with, or too long a gap: nothing is added', () => {
@@ -46,6 +52,7 @@ test('nothing to compare with, or too long a gap: nothing is added', () => {
     assert.equal(yieldIncrement({ yt: null, yy: 2 }, { yt: 1, yy: 2 }), 0);
     assert.equal(yieldIncrement({ yt: 1, yy: 2 }, { yt: null, yy: 2 }), 0);
     assert.equal(yieldIncrement({ yt: 1, yy: 2 }, { yt: 1.5, yy: 2 }, 30), 0);
+    assert.equal(yieldIncrement({ yt: 1, yy: 2 }, { yt: 1.5, yy: 2 }, 2, 30), 0);        // a day and more with no readings
 });
 
 test('a day’s solar is what came in that day, even when the counter resets at midday', () => {

@@ -9,10 +9,13 @@ import { upsertDailyEnergy, getAllDailyEnergy } from '../db.js';
 // is whenever its clock says midnight. A Cerbo left on the wrong timezone resets in the middle of
 // the local day, so "the last reading of the day" can be the afternoon alone. Adding up the
 // increases is right whenever the reset happens.
-//   prev / now: { yt: yield today (kWh), yy: yield yesterday (kWh) }   hours: time between them
-export function yieldIncrement(prev, now, hours = 0.1) {
+//   prev / now: { yt: yield today (kWh), yy: yield yesterday (kWh) }
+//   sinceChange:  hours since the counter last moved. It does not tick with every reading: VRM passes
+//                 it on in steps that can be hours apart, so a jump has to be judged against that time.
+//   sinceReading: hours since the previous reading (a long silence, and nothing can be said)
+export function yieldIncrement(prev, now, sinceChange = 0.1, sinceReading = sinceChange) {
     if (!prev || prev.yt == null || now?.yt == null) return 0;
-    if (!(hours > 0) || hours > 26) return 0;                 // too long a gap to say anything
+    if (!(sinceReading > 0) || sinceReading > 26) return 0;   // too long a gap to say anything
     let kwh;
     if (now.yt >= prev.yt) kwh = now.yt - prev.yt;
     // The counter went down and "yesterday" changed: the trailer's day turned over. What came in
@@ -21,7 +24,7 @@ export function yieldIncrement(prev, now, hours = 0.1) {
     else if (now.yy == null && now.yt < 0.5 * prev.yt) kwh = now.yt;
     else return 0;                                            // a reading that dipped without the day turning over
     // More than the panels could make in that time is a bad reading, not sunshine
-    const most = (TRAILER_SPECS.solar.total_watts / 1000) * 1.5 * Math.max(hours, 0.1);
+    const most = (TRAILER_SPECS.solar.total_watts / 1000) * 1.5 * Math.min(Math.max(sinceChange, 0.1), 14);
     return Math.min(kwh, most);
 }
 
@@ -39,9 +42,10 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
         const tr = yieldTracker.get(siteId);
         // After a restart there is no earlier reading: carry on from what is recorded for today
         const soFar = !tr ? (siteData[date]?.yield_wh ?? 0) : tr.date === date ? tr.wh : 0;
-        const added = tr ? yieldIncrement({ yt: tr.yt, yy: tr.yy }, { yt: yieldToday, yy: yieldYesterday }, (now - tr.at) / 3600000) : 0;
+        const added = tr ? yieldIncrement({ yt: tr.yt, yy: tr.yy }, { yt: yieldToday, yy: yieldYesterday }, (now - (tr.changedAt ?? tr.at)) / 3600000, (now - tr.at) / 3600000) : 0;
         yieldWh = Math.round((soFar + added * 1000) * 10) / 10;
-        yieldTracker.set(siteId, { date, wh: yieldWh, yt: yieldToday, yy: yieldYesterday, at: now });
+        const moved = !tr || tr.yt !== yieldToday;
+        yieldTracker.set(siteId, { date, wh: yieldWh, yt: yieldToday, yy: yieldYesterday, at: now, changedAt: moved ? now : (tr.changedAt ?? tr.at) });
     }
     let consumedWh = null;
     let consumptionSource = null;
