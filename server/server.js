@@ -114,6 +114,7 @@ import { registerDigestRoutesRoutes } from './routes/digestRoutes.js';
 import { registerBoardRoutes } from './routes/board.js';
 import { registerHelpDeskRoutes } from './routes/helpdesk.js';
 import { registerOdooRoutes } from './routes/odoo.js';
+import { registerAssistRoutes } from './routes/assist.js';
 import { scheduleOdooSync } from './services/odooSync.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -165,6 +166,7 @@ registerReportsRoutes(app);
 registerPortalRoutes(app);
 registerHelpDeskRoutes(app);
 registerOdooRoutes(app);
+registerAssistRoutes(app);
 registerDigestRoutesRoutes(app);
 
 

@@ -50,6 +50,9 @@ function systemLine(ticketId, body, internal = true) {
     return insertTicketMessage(ticketId, { author_role: 'system', author_name: 'System', body, internal });
 }
 
+// A new request about a trailer gets the assistant's triage note, written in the background
+const triageNew = (ticket) => { if (ticket?.id && ticket.trailer_unit) import('../services/assist.js').then(m => m.triageInBackground(ticket.id)).catch(() => { }); };
+
 export function registerHelpDeskRoutes(app) {
 
 // ---------------- Staff ----------------
@@ -135,6 +138,7 @@ app.post('/api/tickets', staffOnly, async (req, res) => {
         }
         audit(ticket.id, 'ticket_created', { subject, source: ticket.source, for_customer: forCustomer }, actorOf(req));
         if (assignee && assignee !== req.user.id) notifyAssigned(ticket, assignee, actorOf(req)).catch(() => { });
+        triageNew(ticket);
         res.status(201).json({ ticket });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -302,6 +306,7 @@ app.post('/api/portal/tickets', customerOnly, async (req, res) => {
         await insertTicketMessage(ticket.id, { author_user_id: req.user.id, author_name: req.user.display_name, author_role: 'customer', body: body || subject });
         audit(ticket.id, 'ticket_created', { subject, source: 'portal' }, req.user.display_name);
         notifyNewRequest(ticket, body || subject).catch(() => { });
+        triageNew(ticket);
         res.status(201).json({ ticket: customerView(ticket) });
     } catch (err) {
         res.status(500).json({ error: err.message });

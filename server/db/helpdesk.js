@@ -139,7 +139,7 @@ export async function getTicketRefs({ since = 0, openOnly = false } = {}) {
     const result = await pool.query(
         `SELECT t.id, t.subject, t.status, t.source, t.external_source, t.external_id, t.trailer_id, t.site_id, t.trailer_unit,
                 t.assignee_id, u.display_name AS assignee_name, t.awaiting_reply, t.created_at, t.updated_at, t.resolved_at,
-                (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id = t.id AND m.author_role <> 'system')::int AS human_messages,
+                (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id = t.id AND m.author_role <> 'system' AND m.external_id IS NULL)::int AS human_messages,
                 (SELECT array_agg(m.external_id) FROM ticket_messages m WHERE m.ticket_id = t.id AND m.external_id IS NOT NULL) AS marks
            FROM tickets t LEFT JOIN users u ON u.id = t.assignee_id
           WHERE (t.trailer_id IS NOT NULL OR t.site_id IS NOT NULL OR t.trailer_unit IS NOT NULL)

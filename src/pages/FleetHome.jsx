@@ -142,7 +142,8 @@ export default function FleetHome() {
                 </Card>
             </div>
 
-            <Card title="Trailers needing a site visit" meta={siteVisits.length || null} flush>
+            <Card title="Trailers needing a site visit" meta={siteVisits.length || null} flush
+                actions={siteVisits.length > 0 ? <Link className="btn ghost sm" to="/visits"><Icon name="map" />Plan visits</Link> : null}>
                 {siteVisits.length === 0 ? <AllClear>Every trailer is reporting normally.</AllClear> : (
                     <div className="list">
                         {siteVisits.map(r => (

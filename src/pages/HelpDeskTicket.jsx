@@ -22,6 +22,7 @@ export default function HelpDeskTicket() {
     const [staff, setStaff] = useState([])
     const [busy, setBusy] = useState(false)
     const [scheduling, setScheduling] = useState(false)
+    const [triaging, setTriaging] = useState(false)
 
     useEffect(() => { apiGet('/tickets/staff').then(d => setStaff(d.staff || [])).catch(() => { }) }, [])
 
@@ -48,6 +49,15 @@ export default function HelpDeskTicket() {
         } catch (err) { toast.error(err.message) } finally { setBusy(false) }
     }
 
+    const triage = async () => {
+        setTriaging(true)
+        try {
+            await apiPost(`/tickets/${t.id}/triage`)
+            await refetch()
+            toast.success('Triage note added')
+        } catch (err) { toast.error(err.message) } finally { setTriaging(false) }
+    }
+
     const lastCustomer = [...messages].reverse().find(m => m.author_role === 'customer')
     const where = [t.trailer_unit, t.job_site_name, t.company_name].filter(Boolean).join(' · ')
 
@@ -57,6 +67,7 @@ export default function HelpDeskTicket() {
             title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>{t.subject}<Badge tone={st.tone}>{st.label}</Badge>{t.priority === 'urgent' && !resolved && <Badge tone="warn">Urgent</Badge>}</span>}
             sub={[where, t.requester_name ? `from ${t.requester_name}` : `opened by ${t.created_by || 'our team'}`, fmtAgo(t.created_at)].filter(Boolean).join(' · ')}
             actions={canEdit && <>
+                {!resolved && <button className="btn" disabled={busy || triaging} onClick={triage} title="Have OMNI read the telemetry and history and write a triage note"><Icon name="sparkle" />{triaging ? 'Reading…' : 'Triage'}</button>}
                 {!mine && !resolved && <button className="btn" disabled={busy} onClick={() => change({ assignee_id: user.id }, 'Assigned to you')}>Assign to me</button>}
                 {resolved
                     ? <button className="btn" disabled={busy} onClick={() => change({ status: 'open' }, 'Reopened')}>Reopen</button>
@@ -181,7 +192,18 @@ function Composer({ ticket: t, onSent }) {
     const [body, setBody] = useState('')
     const [then, setThen] = useState('')
     const [sending, setSending] = useState(false)
+    const [drafting, setDrafting] = useState(false)
     const internal = mode === 'note' || !t.customer_visible
+
+    // A draft to edit, never sent by itself
+    const draft = async () => {
+        if (body.trim() && !window.confirm('Replace what you have written with a draft?')) return
+        setDrafting(true)
+        try {
+            const r = await apiPost(`/tickets/${t.id}/draft-reply`)
+            setBody(r.draft)
+        } catch (err) { toast.error(err.message) } finally { setDrafting(false) }
+    }
 
     const send = async (e) => {
         e.preventDefault()
@@ -209,6 +231,7 @@ function Composer({ ticket: t, onSent }) {
                 placeholder={internal ? 'What you checked, what you found, what’s next…' : 'Write to the customer…'} />
             <div className="composer-foot">
                 <span className="hint">{hint}</span>
+                {!internal && <button type="button" className="btn ghost sm" disabled={drafting || sending} onClick={draft}><Icon name="sparkle" />{drafting ? 'Drafting…' : 'Draft a reply'}</button>}
                 <select className="select" value={then} onChange={e => setThen(e.target.value)} aria-label="Status after sending">
                     <option value="">Leave status as it is</option>
                     {t.customer_visible && t.status !== 'waiting' && <option value="waiting">Then mark waiting on customer</option>}

@@ -15,6 +15,7 @@ import {
 import { buildTrailerBoard } from './board.js';
 import { buildPricingContext, priceRental } from './billing.js';
 import { buildSubscriptions, suggestLinks, linkProblems } from './odooMatch.js';
+import { relatedCustomers } from './outlook.js';
 
 const audit = (id, action, details, actor) => insertAuditLog('rental', id, action, details, actor).catch(() => { });
 const BACKFILL_NOTE = 'Backfilled from job site assignment';
@@ -55,7 +56,9 @@ export async function buildLinkReview() {
     const d = await load();
     const result = suggestLinks({ subs: d.subs.filter(s => !s.ended), rows: d.rows, vehicles: d.vehicles, partners: d.partners, sites: d.sites, links: d.links, modelName: ODOO_TRAILER_MODEL });
     const unitByTrailer = new Map(d.rows.filter(r => r.trailer_id != null).map(r => [r.trailer_id, r.unit]));
+    const related = relatedCustomers(result.groups);
     for (const g of result.groups) {
+        g.related = related.get(g.customer_id) || [];
         g.in_omni = d.companyByPartner.has(g.customer_id);
         for (const t of g.trailers) t.now = rentalNow(d.rentalByTrailer.get(t.trailer_id));
     }

@@ -11,6 +11,7 @@ import {
 import { Page, Card, DataTable, Search, Field, Modal, Drawer, Badge, Empty, Loading, KV, Icon } from '../ui'
 import { fmtMoney, plural } from '../ui/format'
 import { RentalStatusBadge, pricingLabel } from '../components/RentalLifecycle'
+import CustomerReportModal from '../components/CustomerReportModal'
 
 const ON_RENT = new Set(['billing', 'called_off'])
 const EMPTY_COMPANY = { name: '', address: '', city: '', state: '', zip: '', notes: '' }
@@ -184,6 +185,7 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
     const [siteForm, setSiteForm] = useState(null)
     const [linking, setLinking] = useState(false)
     const [busy, setBusy] = useState(false)
+    const [reporting, setReporting] = useState(false)
 
     const sites = useMemo(() => allSites.filter(s => s.company_id === company.id).sort((a, b) => a.name.localeCompare(b.name)), [allSites, company.id])
     const unlinked = useMemo(() => allSites.filter(s => !s.company_id && !s.is_headquarters).sort((a, b) => a.name.localeCompare(b.name)), [allSites])
@@ -269,7 +271,11 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
 
     return (
         <Drawer title={company.name} sub={location || null} onClose={onClose}
-            actions={canEdit && !editingInfo && <button className="btn sm" onClick={() => setEditingInfo({ ...company })}><Icon name="edit" />Edit</button>}>
+            actions={<>
+                <button className="btn sm" onClick={() => setReporting(true)}><Icon name="doc" />Monthly summary</button>
+                {canEdit && !editingInfo && <button className="btn sm" onClick={() => setEditingInfo({ ...company })}><Icon name="edit" />Edit</button>}
+            </>}>
+            {reporting && <CustomerReportModal company={company} onClose={() => setReporting(false)} />}
 
             {editingInfo ? (
                 <div style={formBoxStyle} className="form">

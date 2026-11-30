@@ -126,6 +126,8 @@ export async function syncOfflineRequests() {
                 staff = staff || await getHelpDeskStaff();
                 for (const u of staff) insertNotification(u.id, 'ticket', `${row.unit} went offline`, row.site?.name || row.diagnosis || null, `/helpdesk/${t.id}`).catch(() => { });
                 done.opened++;
+                // Loaded on demand: the assistant is optional and has its own dependencies
+                import('./assist.js').then(m => m.triageInBackground(t.id)).catch(() => { });
             } catch (err) {
                 if (err.code !== '23505') console.error(`  Auto request for ${row.unit} failed:`, err.message);   // 23505: another run opened it first
             }

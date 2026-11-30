@@ -29,6 +29,7 @@ const HelpPage = lazy(() => import('./pages/HelpPage'))
 const HelpDeskPage = lazy(() => import('./pages/HelpDeskPage'))
 const HelpDeskTicket = lazy(() => import('./pages/HelpDeskTicket'))
 const OdooSyncPage = lazy(() => import('./pages/OdooSyncPage'))
+const VisitPlanner = lazy(() => import('./pages/VisitPlanner'))
 const PortalRequests = lazy(() => import('./pages/PortalRequests'))
 const PortalRequestDetail = lazy(() => import('./pages/PortalRequestDetail'))
 const PortalDashboard = lazy(() => import('./pages/PortalDashboard'))
@@ -111,6 +112,7 @@ export default function App() {
                     <Route path="/helpdesk" element={<HelpDeskPage />} />
                     <Route path="/helpdesk/:id" element={<HelpDeskTicket />} />
                     <Route path="/odoo" element={<OdooSyncPage />} />
+                    <Route path="/visits" element={<VisitPlanner />} />
                     {/* Old addresses that may be bookmarked or in emails */}
                     <Route path="/companies" element={<Navigate to="/customers" replace />} />
                     <Route path="/fleet" element={<Navigate to="/insights" replace />} />

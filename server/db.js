@@ -25,3 +25,4 @@ export * from './db/rentals.js';
 export * from './db/registry.js';
 export * from './db/helpdesk.js';
 export * from './db/odoo.js';
+export * from './db/assist.js';

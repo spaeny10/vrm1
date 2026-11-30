@@ -7,6 +7,7 @@ import { HEALTH, fmtAgo, fmtKwh, fmtPct, plural } from '../ui/format'
 import RecordsToFix from '../components/RecordsToFix'
 import TicketRow from '../components/helpdesk/TicketRow'
 import RequestBadge from '../components/helpdesk/RequestBadge'
+import ForecastCard from '../components/ForecastCard'
 
 // Tech workspace home: which trailers in service need remote attention, and why.
 // Units in the yard are counted apart: being off there is not an outage.
@@ -82,6 +83,7 @@ export default function TechHome() {
                 </div>
 
                 <div className="stack">
+                    <ForecastCard />
                     <Card title="In service today">
                         <KV items={[
                             ['Average battery', fmtPct(fleet.avgSoc)],

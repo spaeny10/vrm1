@@ -29,6 +29,7 @@ export default function LinksPanel({ review, canApply, onChanged }) {
     const [busy, setBusy] = useState(false)
     const [picked, setPicked] = useState({})        // trailer_id -> line_id chosen by hand
     const [filter, setFilter] = useState('todo')
+    const [advice, setAdvice] = useState({})          // customer_id -> text | 'loading'
 
     const groups = review?.groups || []
     const s = review?.summary
@@ -44,6 +45,13 @@ export default function LinksPanel({ review, canApply, onChanged }) {
             else toast.success(typeof okMessage === 'function' ? okMessage(r) : okMessage)
             return r
         } catch (err) { toast.error(err.message) } finally { setBusy(false) }
+    }
+    const investigate = async (g) => {
+        setAdvice(a => ({ ...a, [g.customer_id]: 'loading' }))
+        try {
+            const r = await apiPost('/odoo/links/investigate', { customer_id: g.customer_id })
+            setAdvice(a => ({ ...a, [g.customer_id]: r.advice }))
+        } catch (err) { toast.error(err.message); setAdvice(a => ({ ...a, [g.customer_id]: undefined })) }
     }
     const choice = (t) => picked[t.trailer_id] ?? t.suggestion?.line_id ?? null
     const confirm = (items) => post('/odoo/links/confirm', { items }, r => `${plural(r.done.length, 'rental')} now on Odoo’s price${r.done.some(d => d.created) ? ` (${r.done.filter(d => d.created).length} created)` : ''}`)
@@ -115,10 +123,26 @@ export default function LinksPanel({ review, canApply, onChanged }) {
                         {shown.map(g => (
                             <Card key={g.customer_id} title={g.customer_name} flush
                                 meta={`${plural(g.trailers.length, 'trailer')} · ${plural(g.subs.reduce((n, x) => n + x.slots, 0), 'paid slot')}`}
-                                actions={!g.in_omni && g.subs.length > 0 ? <Badge tone="warn">Not in OMNI yet</Badge> : null}>
+                                actions={<>
+                                    {!g.in_omni && g.subs.length > 0 && <Badge tone="warn">Not in OMNI yet</Badge>}
+                                    {canApply && (g.unpaid > 0 || g.unused > 0 || g.trailers.some(t => !t.link && t.suggestion?.confidence !== 'high')) && (
+                                        <button className="btn ghost sm" disabled={advice[g.customer_id] === 'loading'} onClick={() => investigate(g)}><Icon name="sparkle" />{advice[g.customer_id] === 'loading' ? 'Looking…' : 'Investigate'}</button>
+                                    )}
+                                </>}>
                                 {!g.in_omni && g.subs.length > 0 && (
                                     <div className="muted" style={{ padding: '10px 18px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
                                         Bring this customer in first, on the Customers and sites view.
+                                    </div>
+                                )}
+                                {g.related?.length > 0 && (
+                                    <div className="callout warn" style={{ margin: '12px 18px 0', fontSize: 13 }}>
+                                        <div>Probably the same company under another Odoo name: {g.related.map(r => `${r.customer_name} (${r.unused ? `${plural(r.unused, 'paid slot')} with no trailer` : `${plural(r.unpaid, 'trailer')} with no subscription`})`).join('; ')}. Put the trailer and the subscription under one customer in Odoo and they will match here.</div>
+                                    </div>
+                                )}
+                                {typeof advice[g.customer_id] === 'string' && advice[g.customer_id] !== 'loading' && (
+                                    <div style={{ margin: '12px 18px 0', padding: '12px 14px', borderRadius: 8, background: 'var(--surface-2)', fontSize: 13.5, whiteSpace: 'pre-wrap' }}>
+                                        <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 6 }}>Suggested by OMNI · check before acting</div>
+                                        {advice[g.customer_id]}
                                     </div>
                                 )}
                                 <div style={{ padding: '12px 18px', borderBottom: '1px solid var(--border)', display: 'grid', gap: 6 }}>
