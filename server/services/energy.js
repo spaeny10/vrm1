@@ -13,20 +13,23 @@ import { upsertDailyEnergy, getAllDailyEnergy } from '../db.js';
 //   sinceChange:  hours since the counter last moved. It does not tick with every reading: VRM passes
 //                 it on in steps that can be hours apart, so a jump has to be judged against that time.
 //   sinceReading: hours since the previous reading (a long silence, and nothing can be said)
-export function yieldIncrement(prev, now, sinceChange = 0.1, sinceReading = sinceChange) {
-    if (!prev || prev.yt == null || now?.yt == null) return 0;
-    if (!(sinceReading > 0) || sinceReading > 26) return 0;   // too long a gap to say anything
-    let kwh;
-    if (now.yt >= prev.yt) kwh = now.yt - prev.yt;
-    // The counter went down and "yesterday" changed: the trailer's day turned over. What came in
-    // is the rest of the old day (its final total less what we had seen) plus the new day so far.
-    else if (now.yy != null && prev.yy != null && now.yy !== prev.yy) kwh = now.yt + Math.max(0, now.yy - prev.yt);
-    else if (now.yy == null && now.yt < 0.5 * prev.yt) kwh = now.yt;
-    else return 0;                                            // a reading that dipped without the day turning over
+// Returns { now, earlier }: what came in since the counter last moved, and, when the trailer's day has
+// turned over, what the finished day turned out to hold beyond the last figure seen. That part was
+// made before the reset, so it belongs to the day the counter last moved on.
+export function yieldParts(prev, now, sinceChange = 0.1, sinceReading = sinceChange) {
+    const none = { now: 0, earlier: 0 };
+    if (!prev || prev.yt == null || now?.yt == null) return none;
+    if (!(sinceReading > 0) || sinceReading > 26) return none;   // too long a gap to say anything
     // More than the panels could make in that time is a bad reading, not sunshine
     const most = (TRAILER_SPECS.solar.total_watts / 1000) * 1.5 * Math.min(Math.max(sinceChange, 0.1), 14);
-    return Math.min(kwh, most);
+    const cut = (v) => Math.min(Math.max(v, 0), most);
+    if (now.yt >= prev.yt) return { now: cut(now.yt - prev.yt), earlier: 0 };
+    // The counter went down and "yesterday" changed: the trailer's day turned over
+    if (now.yy != null && prev.yy != null && now.yy !== prev.yy) return { now: cut(now.yt), earlier: cut(now.yy - prev.yt) };
+    if (now.yy == null && now.yt < 0.5 * prev.yt) return { now: cut(now.yt), earlier: 0 };
+    return none;                                                 // a reading that dipped without the day turning over
 }
+export const yieldIncrement = (...args) => { const p = yieldParts(...args); return p.now + p.earlier; };
 
 export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, voltage, batterySoc, dcLoadW = null, loadCurrent = null, expectedYieldWh = null, yieldYesterday = null) {
     const date = todayStr();
@@ -42,7 +45,18 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
         const tr = yieldTracker.get(siteId);
         // After a restart there is no earlier reading: carry on from what is recorded for today
         const soFar = !tr ? (siteData[date]?.yield_wh ?? 0) : tr.date === date ? tr.wh : 0;
-        const added = tr ? yieldIncrement({ yt: tr.yt, yy: tr.yy }, { yt: yieldToday, yy: yieldYesterday }, (now - (tr.changedAt ?? tr.at)) / 3600000, (now - tr.at) / 3600000) : 0;
+        const movedAt = tr ? (tr.changedAt ?? tr.at) : now;
+        const parts = tr ? yieldParts({ yt: tr.yt, yy: tr.yy }, { yt: yieldToday, yy: yieldYesterday }, (now - movedAt) / 3600000, (now - tr.at) / 3600000) : { now: 0, earlier: 0 };
+        let added = parts.now;
+        if (parts.earlier > 0) {
+            // The rest of the trailer's finished day: made before its counter stopped moving
+            const madeOn = new Date(movedAt).toISOString().slice(0, 10);
+            if (madeOn === date) added += parts.earlier;
+            else if (siteData[madeOn]) {
+                siteData[madeOn].yield_wh = Math.round(((siteData[madeOn].yield_wh || 0) + parts.earlier * 1000) * 10) / 10;
+                if (dbAvailable) upsertDailyEnergy(siteId, madeOn, siteName, siteData[madeOn].yield_wh, null).catch(() => { });
+            }
+        }
         yieldWh = Math.round((soFar + added * 1000) * 10) / 10;
         const moved = !tr || tr.yt !== yieldToday;
         yieldTracker.set(siteId, { date, wh: yieldWh, yt: yieldToday, yy: yieldYesterday, at: now, changedAt: moved ? now : (tr.changedAt ?? tr.at) });

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 mock.module('../db.js', { namedExports: { upsertDailyEnergy: async () => { }, getAllDailyEnergy: async () => [] } });
 
 const { dailyEnergy, yieldTracker, setDbAvailable } = await import('../state.js');
-const { yieldIncrement, updateDailyEnergy } = await import('./energy.js');
+const { yieldIncrement, yieldParts, updateDailyEnergy } = await import('./energy.js');
 setDbAvailable?.(false);
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
@@ -92,4 +92,21 @@ test('a missing reading keeps the day’s count', () => {
     read(9, 1.4, 2.0);
     read(9, null, null);
     near(dailyEnergy.get(9)[today].yield_wh, 400);
+});
+
+test('a finished day’s leftover belongs to the day it was made, not the day the reset was seen', () => {
+    // Trailer 569: reporting stalled at 4.32 one afternoon; the next morning the trailer's day turned over
+    // and showed the finished day had reached 6.18. The 1.86 was yesterday's sun.
+    const parts = yieldParts({ yt: 4.32, yy: 0.01 }, { yt: 0, yy: 6.18 }, 18, 5 / 60);
+    near(parts.earlier, 1.86);
+    assert.equal(parts.now, 0);
+
+    dailyEnergy.clear(); yieldTracker.clear();
+    const DAY = 86400000;
+    const today = new Date().toISOString().slice(0, 10), yesterday = new Date(Date.now() - DAY).toISOString().slice(0, 10);
+    dailyEnergy.set(569, { [yesterday]: { yield_wh: 4320 } });
+    yieldTracker.set(569, { date: yesterday, wh: 4320, yt: 4.32, yy: 0.01, at: Date.now() - 300000, changedAt: Date.now() - DAY });
+    updateDailyEnergy(569, 'Trailer 569', 0, null, 26.8, null, null, null, null, 6.18);
+    near(dailyEnergy.get(569)[yesterday].yield_wh, 6180);
+    assert.equal(dailyEnergy.get(569)[today].yield_wh, 0);
 });

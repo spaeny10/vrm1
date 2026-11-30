@@ -20,7 +20,7 @@ export async function upsertDailyEnergy(siteId, date, siteName, yieldWh, consume
 }
 
 // Recount each day's solar from the stored readings: the increases in each trailer's own counter,
-// added up per (UTC) day. Same rule as yieldIncrement in services/energy.js. Only days with enough
+// added up per (UTC) day. Same rule as yieldParts in services/energy.js. Only days with enough
 // readings to trust are rewritten (today always is: it is still being counted). Returns the rows it changed.
 // A day on which the counter never moved at all is a silent Cerbo whose last readings were still being
 // stored: that says nothing about the sun, so the day keeps the figure it had (the frozen counter).
@@ -42,25 +42,41 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
                           OVER (PARTITION BY site_id ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS moved_at
                FROM s
          ), inc AS (
-             SELECT site_id, ts, yt, LEAST(GREATEST((ts - COALESCE(moved_at, pts)) / 3600000.0, 0.1), 14) AS hours,
-                    CASE WHEN pyt IS NULL OR ts - pts > 26 * 3600000 THEN 0
-                         WHEN yt >= pyt THEN yt - pyt
-                         WHEN yy IS NOT NULL AND pyy IS NOT NULL AND yy <> pyy THEN yt + GREATEST(0, yy - pyt)
-                         WHEN yy IS NULL AND yt < 0.5 * pyt THEN yt
-                         ELSE 0 END AS kwh
+             SELECT site_id, ts, yt, COALESCE(moved_at, pts) AS moved_at,
+                    $2 * LEAST(GREATEST((ts - COALESCE(moved_at, pts)) / 3600000.0, 0.1), 14) AS most,
+                    (pyt IS NOT NULL AND ts - pts <= 26 * 3600000) AS usable,
+                    (yt < pyt AND yy IS NOT NULL AND pyy IS NOT NULL AND yy <> pyy) AS turned,
+                    (yt < pyt AND yy IS NULL AND yt < 0.5 * pyt) AS dropped,
+                    pyt, yy
                FROM c
-         ), day AS (
-             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date,
-                    ROUND((SUM(LEAST(kwh, $2 * hours)) * 1000)::numeric, 1) AS wh, COUNT(*) AS readings,
+         ), parts AS (
+             -- what came in since the counter last moved, on the day of the reading
+             SELECT site_id, ts AS at,
+                    CASE WHEN NOT usable THEN 0 WHEN yt >= pyt THEN LEAST(yt - pyt, most)
+                         WHEN turned OR dropped THEN LEAST(yt, most) ELSE 0 END AS kwh
+               FROM inc
+             UNION ALL
+             -- the rest of a finished day, on the day its counter last moved
+             SELECT site_id, moved_at AS at, LEAST(GREATEST(yy - pyt, 0), most) AS kwh
+               FROM inc WHERE usable AND turned AND moved_at IS NOT NULL
+         ), total AS (
+             SELECT site_id, (to_timestamp(at / 1000) AT TIME ZONE 'UTC')::date AS date, ROUND((SUM(kwh) * 1000)::numeric, 1) AS wh
+               FROM parts GROUP BY 1, 2
+         ), seen AS (
+             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date, COUNT(*) AS readings,
                     (MIN(yt) = MAX(yt) AND MAX(yt) > 0) AS frozen, ROUND((MAX(yt) * 1000)::numeric, 1) AS frozen_wh
                FROM inc GROUP BY 1, 2
+         ), day AS (
+             SELECT seen.site_id, seen.date, seen.readings,
+                    CASE WHEN seen.frozen THEN seen.frozen_wh ELSE COALESCE(total.wh, 0) END AS wh
+               FROM seen LEFT JOIN total ON total.site_id = seen.site_id AND total.date = seen.date
          )
          UPDATE daily_energy_summary e
-            SET yield_wh = CASE WHEN day.frozen THEN day.frozen_wh ELSE day.wh END, updated_at = $5
+            SET yield_wh = day.wh, updated_at = $5
            FROM day
           WHERE e.site_id = day.site_id AND e.date = day.date
             AND day.date >= $3::date AND (day.readings >= $4 OR day.date = (to_timestamp($5 / 1000.0) AT TIME ZONE 'UTC')::date)
-            AND e.yield_wh IS DISTINCT FROM (CASE WHEN day.frozen THEN day.frozen_wh ELSE day.wh END)
+            AND e.yield_wh IS DISTINCT FROM day.wh
         RETURNING e.site_id, e.date, e.yield_wh`,
         [since, capKw, firstDay, minReadings, now]
     );
