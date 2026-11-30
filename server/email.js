@@ -15,6 +15,37 @@ if (SENDGRID_API_KEY) {
     sgMail.setApiKey(SENDGRID_API_KEY);
 }
 
+// How the last send went, whoever sent it (an alert, the digest, a help desk reply, a test).
+// A key SendGrid accepts can still be refused at send time, so this is what "working" goes by.
+let lastSend = null;   // { ok, at, problem }
+let lastSendLoaded = false;
+// Kept in the settings table as well, so a restart doesn't forget that email is being refused
+const LAST_SEND_SETTING = 'email_last_send';
+const rememberSend = (outcome) => {
+    lastSend = outcome; lastSendLoaded = true;
+    import('./db.js').then(db => db.setSetting(LAST_SEND_SETTING, JSON.stringify(outcome))).catch(() => { });
+};
+async function recallSend() {
+    if (lastSendLoaded) return;
+    lastSendLoaded = true;
+    try {
+        const db = await import('./db.js');
+        const saved = JSON.parse(await db.getSetting(LAST_SEND_SETTING, 'null'));
+        if (saved && typeof saved.ok === 'boolean' && !lastSend) lastSend = saved;
+    } catch { /* nothing remembered */ }
+}
+const rawSend = sgMail.send.bind(sgMail);
+sgMail.send = async (...args) => {
+    try {
+        const out = await rawSend(...args);
+        rememberSend({ ok: true, at: Date.now() });
+        return out;
+    } catch (err) {
+        rememberSend({ ok: false, at: Date.now(), problem: explainEmailError(err) });
+        throw err;
+    }
+};
+
 // ---------------------------------------------------------------------------
 // Rate-limiting (in-memory, per site, 6-hour window)
 // ---------------------------------------------------------------------------
@@ -44,7 +75,10 @@ export function isEmailConfigured() {
 export function explainEmailError(err) {
     const code = err?.code ?? err?.response?.statusCode ?? err?.status;
     const detail = err?.response?.body?.errors?.[0]?.message || err?.message || 'unknown error';
-    if (code === 401) return 'SendGrid rejected the API key. It has been revoked, deleted or mistyped. Create a new key with Mail Send permission in SendGrid and put it in SENDGRID_API_KEY in Railway.';
+    // SendGrid answers 401 both for a bad key and for an account that may not send any more
+    if (/credit/i.test(detail)) return `SendGrid says "${detail}". The key is fine; the SendGrid account has used up what its plan allows, or its trial has ended. Email starts again when the plan is renewed or upgraded in SendGrid.`;
+    if (code === 401 && /unauthorized/i.test(detail) && detail.length < 16) return 'SendGrid refused the send as unauthorized and gave no reason. If the key was replaced recently, check SENDGRID_API_KEY in Railway; otherwise check the account in SendGrid (plan, credits, suspension).';
+    if (code === 401) return `SendGrid refused the send: "${detail}". If that is about the key, create a new one with Mail Send permission in SendGrid and put it in SENDGRID_API_KEY in Railway.`;
     if (code === 403) return `SendGrid refused to send: ${detail}. This usually means the key has no Mail Send permission, or ${FROM_EMAIL} is not a verified sender in SendGrid.`;
     if (code === 429) return 'SendGrid is limiting how much this account can send right now. Try again later.';
     return `SendGrid could not send: ${detail}`;
@@ -55,11 +89,14 @@ export function explainEmailError(err) {
 let keyCheck = null;   // { at, result }
 export async function checkEmailKey({ maxAgeMs = 5 * 60 * 1000 } = {}) {
     if (!SENDGRID_API_KEY) return { ok: false, problem: 'No SendGrid key is set (SENDGRID_API_KEY).' };
+    await recallSend();
+    if (lastSend && !lastSend.ok) return { ok: false, problem: lastSend.problem };       // the last real send was refused
+    if (lastSend?.ok && Date.now() - lastSend.at < 6 * 3600 * 1000) return { ok: true };
     if (keyCheck && Date.now() - keyCheck.at < maxAgeMs) return keyCheck.result;
     let result;
     try {
         const res = await fetch('https://api.sendgrid.com/v3/scopes', { headers: { Authorization: `Bearer ${SENDGRID_API_KEY}` }, signal: AbortSignal.timeout(8000) });
-        if (res.status === 401) result = { ok: false, problem: explainEmailError({ code: 401 }) };
+        if (res.status === 401) result = { ok: false, problem: 'SendGrid rejected the API key. It has been revoked, deleted or mistyped. Create a new key with Mail Send permission in SendGrid and put it in SENDGRID_API_KEY in Railway.' };
         else if (res.ok) {
             const scopes = (await res.json().catch(() => ({}))).scopes || [];
             result = scopes.includes('mail.send') ? { ok: true } : { ok: false, problem: 'The SendGrid key is valid but has no Mail Send permission. Create a key that has it and put it in SENDGRID_API_KEY in Railway.' };

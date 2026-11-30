@@ -649,7 +649,7 @@ function NotificationsTab() {
                                     : status.working === true ? <Badge tone="ok" dot>Email is working</Badge>
                                         : <Badge tone="ok" dot>Email is set up</Badge>}</div>
                             {configured && status.working === false && (
-                                <div className="callout crit"><Icon name="alert" size={18} /><div><b>No email is going out.</b> {status.problem} Alerts, the morning digest and help desk emails all use this key.</div></div>
+                                <div className="callout crit"><Icon name="alert" size={18} /><div><b>No email is going out.</b> {status.problem} Alerts, the morning digest and help desk emails all go through SendGrid. Send a test once it is fixed to confirm.</div></div>
                             )}
                             <KV items={[
                                 ['Sends from', cfg.fromEmail],
