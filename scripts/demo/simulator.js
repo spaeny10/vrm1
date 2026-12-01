@@ -28,7 +28,7 @@ const byIc2Id = new Map(IC2_UNITS.map(t => [t.ic2Id, t]))
 app.get('/v2/users/:userId/installations', (req, res) => {
     res.json({
         success: true,
-        records: VRM_UNITS.map(t => ({ idSite: t.vrmId, name: vrmName(t), identifier: `sim-${t.vrmId}` })),
+        records: VRM_UNITS.map(t => ({ idSite: t.vrmId, name: vrmName(t), identifier: `sim-${t.vrmId}`, ...(req.query.extended ? extendedFields(t) : {}) })),
     })
 })
 
@@ -59,6 +59,22 @@ app.get('/v2/installations/:id/diagnostics', (req, res) => {
         ],
     })
 })
+
+// What the installation list adds when asked for its optional fields
+function extendedFields(t) {
+    const v = telemetry(t)
+    const now = Math.floor(Date.now() / 1000)
+    const alarms = []
+    if (t.scenario === 'low_battery') alarms.push({ idAlarm: t.vrmId, description: 'Voltage', device: 'Battery Monitor', started: now - 86400, cleared: null })
+    if (t.scenario === 'hot_battery') alarms.push({ idAlarm: t.vrmId + 1, description: 'State of charge', device: 'Battery Monitor', started: now - 5400, cleared: null })
+    // one unit's clock was never set
+    const utc = t.vrmId % 11 === 0
+    return {
+        last_timestamp: v.ts, timezone: utc ? 'UTC' : 'America/Chicago', timezone_offset: utc ? 0 : -21600, current_time: '12:00',
+        alarm: alarms.length > 0, num_alarms: alarms.length, current_alarms: alarms,
+        extended: [{ code: 'v', rawValue: 'v3.40' }, { code: 'bv', rawValue: String(v.voltage) }],
+    }
+}
 
 app.get('/v2/installations/:id/alarms', (req, res) => {
     const t = byVrmId.get(parseInt(req.params.id))

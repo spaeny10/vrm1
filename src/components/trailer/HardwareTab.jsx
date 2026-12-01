@@ -21,7 +21,8 @@ export default function HardwareTab({ system, d, device, row }) {
             <div className="stack">
                 <Card title="System">
                     <KV items={[
-                        ['Cerbo firmware', d.firmware || '—'],
+                        ['Cerbo firmware', row?.cerbo?.firmware || d.firmware || '—'],
+                        row?.cerbo?.timezone && ['Cerbo clock', <span key="tz">{row.cerbo.timezone}{row.cerbo.clock ? <span className="faint"> · about {row.cerbo.clock.hours_off} h from where the trailer is</span> : null}</span>],
                         ['Lifetime solar yield', d.lifetimeYield != null ? `${fmtNum(d.lifetimeYield)} kWh` : '—'],
                         d.pvVoltage != null && ['PV voltage', `${Number(d.pvVoltage).toFixed(1)} V`],
                         d.minCell != null && ['Cell range', `${Number(d.minCell).toFixed(2)}–${Number(d.maxCell).toFixed(2)} V`],

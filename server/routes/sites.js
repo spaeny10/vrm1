@@ -2,6 +2,7 @@ import { SITES_CACHE_TTL, VRM_USER_ID } from '../config.js';
 import { getHistory } from '../db.js';
 import { vrmFetch } from '../services/vrmClient.js';
 import { requireRole } from '../middleware/auth.js';
+import { lastVrmPoll } from '../services/vrmPoller.js';
 import { dbAvailable, pepwaveCache, setSitesCache, sitesCache, sitesCacheTime } from '../state.js';
 
 export function registerSitesRoutes(app) {
@@ -40,6 +41,8 @@ app.get('/api/sites', async (req, res) => {
 // Admin only: for checking what VRM reports about each Cerbo.
 app.get('/api/debug/vrm-installations', requireRole('admin'), async (req, res) => {
     try {
+        // ?status=1: how the last poll went (how many Cerbos were read, how many had nothing new)
+        if (req.query.status) return res.json({ ...lastVrmPoll });
         res.json(await vrmFetch(`/users/${VRM_USER_ID}/installations?extended=1`));
     } catch (err) {
         res.status(502).json({ error: err.message });

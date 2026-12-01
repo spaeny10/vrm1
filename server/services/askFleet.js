@@ -44,6 +44,9 @@ Reading the live VRM lines:
 - A trailer is losing charge because of weather when its voltage or SOC is falling, its solar output is low, and cloud cover is high (roughly 70% or more). Falling at night (solar 0W everywhere) is normal discharge, not weather. Low solar under a clear sky points at the trailer, not the weather.
 - Questions about "now", "currently" or "the last few hours" should be answered from these lines, without SQL.
 
+Victron alarms:
+- "Victron alarm: Voltage (Battery Monitor) since 2026-11-25" on a health line is an alarm VRM itself has raised for that Cerbo and not cleared, from thresholds set in VRM. It is separate from OMNI's own status. A Voltage alarm is firm evidence; a "State of charge" alarm rests on the BMS's own percentage, which is not reliable, so mention it only as that.
+
 Cameras and the Cerbo's link:
 - "cameras 3/4" on a health line is how many cameras are connected to the trailer's router out of how many it should have, from the router's own list of connected devices. That is the only thing OMNI knows about cameras: whether each one is connected to the router, not whether its picture is good or its recording works. A trailer with fewer than it should have has a camera that is unplugged, unpowered or failed.
 - "Cerbo on Wi-Fi -81dBm" is the Cerbo's link to the trailer's own router. Around -75 dBm or lower is weak and is the usual reason a Cerbo stops reporting. "Cerbo not on the router" means it is not connected to the router at all (off, unplugged, or out of Wi-Fi range).

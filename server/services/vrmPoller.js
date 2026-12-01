@@ -10,6 +10,8 @@ import { insertSnapshot, pruneOldData, upsertTrailerAssignment } from '../db.js'
 import { isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { updateDailyEnergy } from './energy.js';
 import { estimateSoc } from './soc.js';
+import { readInstallation, shouldRead } from './vrmMeta.js';
+import { vrmMeta } from '../state.js';
 import { fetchSolarIrradiance } from './weather.js';
 import { syncOfflineRequests } from './autoRequests.js';
 import { computeAlerts, persistAlertHistory, refreshTrailerJobSiteMap } from './alerts.js';
@@ -20,6 +22,8 @@ import { refreshMaintStatsCache } from './intelligence.js';
 
 // --- Background polling: VRM ---
 export let isPolling = false;
+// How the last poll went, for the admin status readout
+export const lastVrmPoll = { at: null, installations: 0, read: 0, errors: 0, skipped: 0, seconds: 0, list_read: false };
 
 export async function pollAllSites() {
     if (isPolling) return;
@@ -30,21 +34,31 @@ export async function pollAllSites() {
     try {
         // Re-read the installation list regularly so new Cerbos appear and
         // removed ones drop out without a restart
-        if (!sitesCache || Date.now() - sitesCacheTime >= SITES_CACHE_TTL) {
-            try {
-                setSitesCache(await vrmFetch(`/users/${VRM_USER_ID}/installations`));
-            } catch (err) {
-                if (!sitesCache) throw err;
-                console.warn(`  VRM installation list refresh failed, using the previous list: ${err.message}`);
-            }
+        // The list is read with its optional fields: when each Cerbo last sent data, its clock, firmware and alarms.
+        let listRead = false;
+        try {
+            setSitesCache(await vrmFetch(`/users/${VRM_USER_ID}/installations?extended=1`));
+            listRead = true;
+        } catch (err) {
+            if (!sitesCache) throw err;
+            console.warn(`  VRM installation list refresh failed, using the previous list: ${err.message}`);
         }
 
         const sites = sitesCache.records || [];
         let successCount = 0;
         let errorCount = 0;
 
-        for (let i = 0; i < sites.length; i += 3) {
-            const batch = sites.slice(i, i + 3);
+        if (listRead) {
+            vrmMeta.clear();
+            for (const s of sites) { const m = readInstallation(s); if (m) vrmMeta.set(m.site_id, m); }
+        }
+        // A Cerbo that has sent nothing since it was last read is not read again: VRM would only serve the
+        // same readings. With the list unread, everything is read as before.
+        const toRead = sites.filter(s => shouldRead(snapshotCache.get(s.idSite), listRead ? vrmMeta.get(s.idSite) : null));
+        const skipped = sites.length - toRead.length;
+
+        for (let i = 0; i < toRead.length; i += 3) {
+            const batch = toRead.slice(i, i + 3);
             const promises = batch.map(async (site) => {
                 try {
                     const diagRes = await vrmFetch(
@@ -201,7 +215,7 @@ export async function pollAllSites() {
                 }
             });
             await Promise.all(promises);
-            if (i + 3 < sites.length) {
+            if (i + 3 < toRead.length) {
                 await new Promise(r => setTimeout(r, 1200));
             }
         }
@@ -233,7 +247,8 @@ export async function pollAllSites() {
         const currentAlerts = computeAlerts();
         const alertCount = currentAlerts.length;
         const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-        console.log(`  VRM poll complete: ${successCount} ok, ${errorCount} errors in ${elapsed}s (cache: ${snapshotCache.size} sites, energy alerts: ${alertCount})`);
+        Object.assign(lastVrmPoll, { at: Date.now(), installations: sites.length, read: successCount, errors: errorCount, skipped, seconds: Number(elapsed), list_read: listRead });
+        console.log(`  VRM poll complete: ${successCount} ok, ${errorCount} errors, ${skipped} with nothing new, in ${elapsed}s (cache: ${snapshotCache.size} sites, energy alerts: ${alertCount})`);
 
         // Persist alert history to DB (async, don't block)
         if (dbAvailable) {

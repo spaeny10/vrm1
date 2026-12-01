@@ -7,7 +7,8 @@
 // pages, map, morning digest and action queue all read these rows,
 // so they can never disagree about the state of a trailer.
 // ============================================================
-import { dailyEnergy, routerClients, fleetRules } from '../state.js';
+import { dailyEnergy, routerClients, fleetRules, vrmMeta } from '../state.js';
+import { clockProblem } from './vrmMeta.js';
 import { summarizeRouter, cerboLinkNote, CAMERA_GRACE_MS } from './routerClients.js';
 import { getCompanies, getRentals } from '../db.js';
 import { hasVrmData, todayStr, formatAge, parseDeviceTime } from '../lib/util.js';
@@ -86,6 +87,7 @@ export async function buildTrailerBoard() {
             if (note) diagnosis = `${diagnosis}. ${note[0].toUpperCase()}${note.slice(1)}`;
         }
         const cams = link?.cameras || null;
+        const meta = u.site_id != null ? vrmMeta.get(u.site_id) || null : null;
         const cameraFault = !!cams && u.in_service && health !== 'offline' && cams.missing > 0 && cams.missing_for_ms >= CAMERA_GRACE_MS && fleetRules.camera_missing === 'flag';
         if (cameraFault) {
             const text = `${cams.missing} of ${cams.expected} cameras not connected`;
@@ -116,6 +118,9 @@ export async function buildTrailerBoard() {
             // From the router's client list: how many cameras are connected of how many there should be, and the Cerbo's link
             cameras: cams ? { connected: cams.connected, expected: cams.expected, missing: Math.max(0, cams.missing) } : null,
             camera_fault: cameraFault,
+            // From VRM's own list: alarms VRM has raised for this Cerbo, its firmware and the clock it is on
+            vrm_alarms: meta?.alarms?.length ? meta.alarms : [],
+            cerbo: meta ? { firmware: meta.firmware, timezone: meta.timezone, utc_offset_hours: meta.utc_offset_hours, clock: clockProblem(meta, u.longitude ?? null) } : null,
             cerbo_link: link ? (link.cerbo || { connected: false, last_seen: null }) : null,
             in_service: u.in_service,
             not_deployed: !u.in_service,

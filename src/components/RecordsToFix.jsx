@@ -13,6 +13,7 @@ const TITLES = {
     unplaced: 'No site or rental',
     shop_by_name: 'Out of service by name only',
     no_hq: 'No headquarters site',
+    cerbo_clock: 'Cerbo clock is hours out',
 }
 
 // Places where the registry, VRM and InControl disagree and the app had to

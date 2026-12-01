@@ -122,6 +122,7 @@ export function siteByKey(key) {
 export const vrmName = (t) => t.vrmName || t.unit
 export const ic2Name = (t) => t.ic2Name || t.unit
 // Days since the Cerbo last reported (0 = live)
+const STARTED = Date.now()
 export const staleDaysOf = (t) => t.staleDays ?? (t.scenario === 'offline' ? 2 : 0)
 export const routerDown = (t) => t.scenario === 'offline' || !!t.routerOffline
 
@@ -164,7 +165,8 @@ function yieldSoFarKwh(h, efficiency) {
 export function telemetry(t, when = new Date()) {
     // A silent Cerbo keeps serving the readings from the moment it went quiet
     const staleDays = staleDaysOf(t)
-    if (staleDays) when = new Date(when.getTime() - staleDays * 86400000)
+    // A silent Cerbo stopped at one moment and stays there: its last reading does not move with the clock
+    if (staleDays) when = new Date(STARTED - staleDays * 86400000)
     const site = siteByKey(t.site) || HQ
     const h = solarHour(site.lon, when)
     const curve = solarCurve(h)

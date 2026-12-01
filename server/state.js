@@ -51,6 +51,10 @@ export const geofenceAlerts = new Map();
 // each VRM poll; feeds the Health Grade maintenance component
 export const maintStatsCache = new Map();
 
+// What VRM's installation list says about each Cerbo: siteId -> { last_data_at, timezone, utc_offset_hours,
+// firmware, alarms }. Refilled from the list at each poll (services/vrmMeta.js).
+export const vrmMeta = new Map();
+
 // What is plugged into each router, as InControl lists it: routerId -> { name, at, clients: Map(mac -> ...),
 // peak: { day: most cameras at once }, short_since, listed }. Kept by services/routerClients.js.
 export const routerClients = new Map();

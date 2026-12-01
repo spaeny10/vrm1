@@ -243,6 +243,7 @@ async function askTheFleet(question, history = []) {
         healthContext = `\n\nOMNI health status (${board.length} trailers):\n` + board.map(r =>
             `${r.unit}: ${word[r.health] || r.health}${r.diagnosis ? ` (${r.diagnosis})` : ''} | ${r.in_service ? 'in service' : 'not in service'} | ${r.site?.name || 'no site'}${r.customer?.name ? ` | ${r.customer.name}` : ''}`
             + (r.cameras ? ` | cameras ${r.cameras.connected}/${r.cameras.expected}` : '')
+            + (r.vrm_alarms?.length ? ` | Victron alarm: ${r.vrm_alarms.map(a => `${a.what}${a.device ? ` (${a.device})` : ''}${a.since ? ` since ${new Date(a.since).toISOString().slice(0, 10)}` : ''}`).join(', ')}` : '')
             + (r.cerbo_link ? ` | Cerbo ${r.cerbo_link.connected ? (r.cerbo_link.connection === 'wifi' ? `on Wi-Fi${r.cerbo_link.signal != null ? ` ${r.cerbo_link.signal}dBm` : ''}` : 'wired') : 'not on the router'}` : '')
         ).join('\n');
     } catch { /* answer without it */ }
