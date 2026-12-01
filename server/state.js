@@ -51,12 +51,18 @@ export const geofenceAlerts = new Map();
 // each VRM poll; feeds the Health Grade maintenance component
 export const maintStatsCache = new Map();
 
+// What is plugged into each router, as InControl lists it: routerId -> { name, at, clients: Map(mac -> ...),
+// peak: { day: most cameras at once }, short_since, listed }. Kept by services/routerClients.js.
+export const routerClients = new Map();
+
 // Fleet rules a person can change in Settings, overwritten in place from settings at startup.
 //   cerbo_silent: what a trailer is when its Cerbo has stopped reporting but its router is online.
 //     'ignore'  a known nuisance (the Cerbo's Wi-Fi link), not a fault: the trailer is not flagged
 //     'flag'    needs attention, as any other fault
-export const fleetRules = { cerbo_silent: 'ignore' };
-export const FLEET_RULE_CHOICES = { cerbo_silent: ['ignore', 'flag'] };
+//   camera_missing: what a trailer is when fewer cameras are connected to its router than it should have.
+//     'flag'    needs attention          'ignore'  shown on the trailer, not flagged
+export const fleetRules = { cerbo_silent: 'ignore', camera_missing: 'flag' };
+export const FLEET_RULE_CHOICES = { cerbo_silent: ['ignore', 'flag'], camera_missing: ['flag', 'ignore'] };
 
 // Solar score config: defaults, overwritten in place from settings at startup
 export const solarScoreConfig = { ...SOLAR_SCORE_DEFAULTS };

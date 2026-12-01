@@ -148,6 +148,29 @@ app.get(['/rest/o/:org/g/:group/bandwidth_per_device', '/rest/o/:org/bandwidth_p
     })
 })
 
+// The client list: four cameras, a PoE switch and the Cerbo on each online router. Two units are made
+// to show the faults: one lost a camera a few minutes after the simulator started, and one's Cerbo
+// is not on the router at all.
+const SIM_STARTED = Date.now()
+app.get('/rest/o/:org/g/:group/client', (req, res) => {
+    const stamp = new Date().toISOString().slice(0, 19)
+    const data = []
+    const online = IC2_UNITS.filter(t => !routerDown(t))
+    online.forEach((t, n) => {
+        const device = { id: t.ic2Id, name: ic2Name(t) }
+        const mac = (kind, i) => `${kind}:${String(t.ic2Id % 256).padStart(2, '0')}:${String(i).padStart(2, '0')}`
+        const add = (c) => data.push({ client_id: `${t.ic2Id}-${c.mac}`, device, status: 'active', active: true, last_seen: stamp, first_appear: stamp, ...c })
+        // the second online unit loses its fourth camera two minutes in
+        const cameras = n === 1 && Date.now() - SIM_STARTED > 2 * 60 * 1000 ? 3 : 4
+        for (let i = 1; i <= cameras; i++) add({ mac: mac('1C:C3:16', i), manufacturer: 'Xiamen Milesight IoT Co., Ltd.', connection_type: 'ethernet', ip: `192.168.50.${34 + i}` })
+        add({ mac: mac('84:E5:D8', 9), manufacturer: 'Guangdong UNIPOE IoT Technology Co.,Ltd.', connection_type: 'ethernet', ip: '192.168.50.2' })
+        // a Cerbo that has stopped reporting is, on most units, simply not on the router
+        const silent = !!staleDaysOf(t)
+        if (!silent || n % 2 === 0) add({ mac: mac('68:4E:05', 7), manufacturer: 'HUNAN FN-LINK TECHNOLOGY LIMITED', name: 'einstein', connection_type: 'wireless', ssid: 'BigView IoT', signal: -70 - Math.round(t.seed * 14), ip: '192.168.50.171' })
+    })
+    res.json({ resp_code: 'SUCCESS', data })
+})
+
 app.get('/rest/o/:org/g/:group/d/:id/loc', (req, res) => {
     const t = byIc2Id.get(parseInt(req.params.id))
     const pos = t && trailerPosition(t)

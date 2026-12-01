@@ -8,7 +8,9 @@ import { ic2Fetch, extractCellularInfo, extractWanInterfaces } from './ic2Client
 import { insertPepwaveSnapshot, upsertTrailerAssignment, linkIc2Device, updateTrailerGps, getPool, relinkSyntheticSite } from '../db.js';
 import { normalizeUnitName } from '../lib/util.js';
 import { snapshotCache } from '../state.js';
-import { rosterEntry } from './roster.js';
+import { rosterEntry, rosterEntryForRouter } from './roster.js';
+import { pollRouterClients } from './routerClients.js';
+import * as clientsDb from '../db/routerClients.js';
 import { runClustering } from '../clustering.js';
 import { checkGeofences, detectGpsChanges } from './geofence.js';
 
@@ -241,6 +243,14 @@ export async function pollIc2Devices() {
 
             if (dev.status === 'online') onlineCount++;
             else offlineCount++;
+        }
+
+        // What is plugged into each router (cameras, the Cerbo): one request for the whole group
+        try {
+            const seen = await pollRouterClients({ ic2Fetch, db: clientsDb, unitFor: (name) => rosterEntryForRouter(name)?.unit || String(name || '').trim() });
+            console.log(`  IC2 clients: ${seen.clients} devices on ${seen.routers} routers`);
+        } catch (err) {
+            console.error('  IC2 client list failed:', err.message);
         }
 
         // Fetch GPS locations from per-device /loc endpoint for devices with gps_exist

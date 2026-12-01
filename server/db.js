@@ -27,3 +27,4 @@ export * from './db/helpdesk.js';
 export * from './db/odoo.js';
 export * from './db/assist.js';
 export * from './db/ask.js';
+export * from './db/routerClients.js';

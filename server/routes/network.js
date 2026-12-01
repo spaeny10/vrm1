@@ -1,5 +1,6 @@
 import { getPepwaveDailyUsage, getPepwaveHistory } from '../db.js';
-import { dbAvailable, lastIc2Poll, offlineTimestamps, pepwaveCache } from '../state.js';
+import { dbAvailable, lastIc2Poll, offlineTimestamps, pepwaveCache, routerClients } from '../state.js';
+import { summarizeRouter } from '../services/routerClients.js';
 import { rosterEntryForRouter } from '../services/roster.js';
 import { parseDeviceTime } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
@@ -63,6 +64,21 @@ app.get('/api/fleet/network/:name', (req, res) => {
 });
 
 // Pepwave device history (time-series)
+// What is plugged into this router: connected now, and devices that were and are not any more
+app.get('/api/fleet/network/:name/clients', (req, res) => {
+    const device = pepwaveCache.get(req.params.name);
+    if (!device) return res.status(404).json({ error: 'Device not found' });
+    const entry = routerClients.get(device.id);
+    const unit = rosterEntryForRouter(device.name)?.unit || device.name;
+    const summary = summarizeRouter(entry, { unit });
+    const order = { camera: 0, cerbo: 1, switch: 2, other: 3 };
+    const clients = entry ? [...entry.clients.values()].map(c => ({
+        mac: c.mac, kind: c.kind, name: c.name, manufacturer: c.manufacturer, connection: c.connection, ip: c.ip, ssid: c.ssid, signal: c.signal,
+        connected: c.last_seen === entry.at, first_seen: c.first_seen, last_seen: c.last_seen,
+    })).sort((a, b) => (order[a.kind] - order[b.kind]) || (b.connected - a.connected) || String(a.ip || '').localeCompare(String(b.ip || ''), undefined, { numeric: true })) : [];
+    res.json({ success: true, online: !!device.online, checked_at: entry?.at || null, listed: summary.listed, cameras: summary.cameras, cerbo: summary.cerbo, clients });
+});
+
 app.get('/api/fleet/network/:name/history', async (req, res) => {
     try {
         if (!dbAvailable) {

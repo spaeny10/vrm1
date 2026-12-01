@@ -711,6 +711,7 @@ export async function sendTestEmail(type = 'alert') {
 }
 
 export const updateFleetRules = (rules) => apiPut('/settings/fleet-rules', rules);
+export const fetchRouterClients = (name) => apiGet(`/fleet/network/${encodeURIComponent(name)}/clients`);
 
 export async function updateSolarScoreSettings(config) {
     return apiFetch(`${API_BASE}/settings/solar-score`, {

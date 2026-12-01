@@ -7,7 +7,8 @@
 // pages, map, morning digest and action queue all read these rows,
 // so they can never disagree about the state of a trailer.
 // ============================================================
-import { dailyEnergy } from '../state.js';
+import { dailyEnergy, routerClients, fleetRules } from '../state.js';
+import { summarizeRouter, cerboLinkNote, CAMERA_GRACE_MS } from './routerClients.js';
 import { getCompanies, getRentals } from '../db.js';
 import { hasVrmData, todayStr, formatAge, parseDeviceTime } from '../lib/util.js';
 import { computeAlerts } from './alerts.js';
@@ -74,7 +75,24 @@ export async function buildTrailerBoard() {
         const { snap, router: pw, rental, site } = u;
         const live = hasVrmData(snap);
         const lastSeen = lastSeenFor(snap, pw);
-        const { health, diagnosis, yard, cerbo_silent } = assess(u, alertsMap, live, lastSeen, roster.warming);
+        const assessed = assess(u, alertsMap, live, lastSeen, roster.warming);
+        const { yard, cerbo_silent } = assessed;
+        let { health, diagnosis } = assessed;
+        // What the router sees plugged into it. Judged only while the router is online and has just reported.
+        const seen = pw?.online && pw.id != null ? summarizeRouter(routerClients.get(pw.id), { unit: u.unit }) : null;
+        const link = seen?.listed ? seen : null;
+        if (cerbo_silent && link) {
+            const note = cerboLinkNote(link.cerbo, true);
+            if (note) diagnosis = `${diagnosis}. ${note[0].toUpperCase()}${note.slice(1)}`;
+        }
+        const cams = link?.cameras || null;
+        const cameraFault = !!cams && u.in_service && health !== 'offline' && cams.missing > 0 && cams.missing_for_ms >= CAMERA_GRACE_MS && fleetRules.camera_missing === 'flag';
+        if (cameraFault) {
+            const text = `${cams.missing} of ${cams.expected} cameras not connected`;
+            const had = health === 'good' && !cerbo_silent ? null : diagnosis;
+            diagnosis = health === 'attention' ? [had, text].filter(Boolean).join('; ') : [text, had].filter(Boolean).join('; ');
+            health = 'attention';
+        }
         const customerId = rental?.company_id || site?.company_id || null;
         const customer = customerId ? companyById.get(customerId) : null;
         const energyToday = u.site_id != null ? (dailyEnergy.get(u.site_id) || {})[today] : null;
@@ -95,6 +113,10 @@ export async function buildTrailerBoard() {
             diagnosis,
             // Not flagged, but its Cerbo is not reporting: the router says it is up, power can't be seen
             cerbo_silent: !!cerbo_silent,
+            // From the router's client list: how many cameras are connected of how many there should be, and the Cerbo's link
+            cameras: cams ? { connected: cams.connected, expected: cams.expected, missing: Math.max(0, cams.missing) } : null,
+            camera_fault: cameraFault,
+            cerbo_link: link ? (link.cerbo || { connected: false, last_seen: null }) : null,
             in_service: u.in_service,
             not_deployed: !u.in_service,
             placement: u.placement,

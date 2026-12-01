@@ -241,3 +241,45 @@ test('by default a silent Cerbo with the router online is not flagged: the trail
         fleetRules.cerbo_silent = 'flag';
     }
 });
+
+test('a camera gone from the router makes the trailer need attention; a silent Cerbo is told where its link breaks', async () => {
+    const { routerClients } = await import('../state.js');
+    const { CAMERA_GRACE_MS } = await import('./routerClients.js');
+    const at = Date.now();
+    const rec = (mac, kind, extra = {}) => [mac, { mac, kind, connection: 'ethernet', ip: null, ssid: null, signal: null, first_seen: at - 86400000, last_seen: at, ...extra }];
+    const cams = (n) => Array.from({ length: n }, (_, i) => rec(`CAM${i}`, 'camera', { ip: `192.168.50.${35 + i}` }));
+    const today = new Date(at).toISOString().slice(0, 10);
+    const entry = (clients, short) => ({ name: 'x', at, listed: true, clients: new Map(clients), peak: { [today]: clients.filter(c => c[1].kind === 'camera').length }, short_since: short });
+    // Trailer 572 (live, healthy): three of its four cameras, for an hour
+    routerClients.set(96, entry([...cams(3), rec('CERBO', 'cerbo', { connection: 'wifi', signal: -72 })], at - 2 * CAMERA_GRACE_MS));
+    // Trailer 619 (Cerbo silent, router up): all four cameras, the Cerbo on weak Wi-Fi
+    routerClients.set(156, entry([...cams(4), rec('CERBO', 'cerbo', { connection: 'wifi', signal: -82, ssid: 'BigView IoT' })], null));
+    // Trailer 502 (router only): one camera short, but only for five minutes so far
+    routerClients.set(8, entry(cams(3), at - 5 * 60 * 1000));
+    fleetRules.cerbo_silent = 'ignore';
+    try {
+        const b = await buildTrailerBoard();
+        const of = (u) => b.find(r => r.unit === u);
+        assert.equal(of('Trailer 572').health, 'attention');
+        assert.equal(of('Trailer 572').diagnosis, '1 of 4 cameras not connected');
+        assert.deepEqual(of('Trailer 572').cameras, { connected: 3, expected: 4, missing: 1 });
+        assert.equal(of('Trailer 572').camera_fault, true);
+        assert.equal(of('Trailer 619').health, 'good');
+        assert.equal(of('Trailer 619').cerbo_silent, true);
+        assert.match(of('Trailer 619').diagnosis, /Cerbo silent 23d, so power is not monitored\. The Cerbo is on the router's Wi-Fi at -82 dBm \(weak\) but not reporting$/);
+        assert.deepEqual(of('Trailer 619').cameras, { connected: 4, expected: 4, missing: 0 });
+        assert.equal(of('Trailer 502').health, 'good');                 // a camera rebooting is not a fault
+        assert.equal(of('Trailer 502').camera_fault, false);
+        assert.equal(of('Trailer 502').cameras.missing, 1);            // ...though the count is shown
+        // a router that is offline says nothing about cameras
+        assert.equal(of('Trailer 548').cameras, null);
+
+        fleetRules.camera_missing = 'ignore';
+        const quiet = await buildTrailerBoard();
+        assert.equal(quiet.find(r => r.unit === 'Trailer 572').health, 'good');
+        assert.equal(quiet.find(r => r.unit === 'Trailer 572').cameras.missing, 1);
+    } finally {
+        fleetRules.cerbo_silent = 'flag'; fleetRules.camera_missing = 'flag';
+        routerClients.clear();
+    }
+});

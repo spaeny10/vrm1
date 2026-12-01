@@ -67,6 +67,8 @@ export async function trailerEvidence(row, { excludeTicketId } = {}) {
         `Site: ${row.site?.name || 'none'}. Customer: ${row.customer?.name || 'none'}. Rental: ${row.rental?.status?.replace(/_/g, ' ') || 'none'}.`,
         `Last data: ${row.last_seen ? `${when(row.last_seen)} Central (${ago(row.last_seen)})` : 'never'}.`,
         `Battery ${row.soc != null ? `${num(row.soc)}%` : 'unknown (not reporting)'}; solar now ${row.solar_w != null ? `${num(row.solar_w)}W` : '?'}; load ${row.load_w != null ? `${num(row.load_w)}W` : '?'}; battery temperature ${row.battery_temp != null ? f(row.battery_temp) : '?'}.`,
+        ...(row.cameras ? [`Cameras connected to the router: ${row.cameras.connected} of ${row.cameras.expected}${row.cameras.missing ? ` (${row.cameras.missing} not connected)` : ''}. OMNI sees only whether a camera is connected, not its picture.`] : []),
+        ...(row.cerbo_link ? [`Cerbo's link to the router: ${row.cerbo_link.connected ? (row.cerbo_link.connection === 'wifi' ? `Wi-Fi${row.cerbo_link.signal != null ? `, ${row.cerbo_link.signal} dBm${row.cerbo_link.signal <= -75 ? ' (weak)' : ''}` : ''}` : 'wired') : 'not connected to the router'}.`] : []),
         `Router: ${row.has_router ? (row.online ? 'online' : 'offline') : 'none on record'}${row.signal_bars != null ? `, ${row.signal_bars}/5 bars` : ''}${row.rsrp != null ? `, RSRP ${num(row.rsrp)} dBm` : ''}${row.carrier ? `, ${row.carrier}` : ''}. Cerbo: ${row.has_cerbo ? 'on record' : 'none on record'}.`,
     ];
     if (intel) {

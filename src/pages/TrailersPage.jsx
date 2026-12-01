@@ -104,6 +104,13 @@ export default function TrailersPage() {
             render: r => r.yield_today_kwh == null ? <span className="faint">—</span> : <span className="num">{fmtKwh(r.yield_today_kwh)}{r.expected_yield_kwh ? <span className="faint"> / {r.expected_yield_kwh.toFixed(1)}</span> : null}</span>
         },
         { key: 'signal', label: 'Signal', sort: r => (r.online ? r.signal_bars ?? 0 : -1), render: r => <Signal bars={r.signal_bars} online={r.online} hasRouter={r.has_router} /> },
+        {
+            // Cameras connected to the router, of how many the trailer should have
+            key: 'cameras', label: 'Cameras', sort: r => (r.cameras ? r.cameras.connected - r.cameras.expected : 1),
+            render: r => !r.cameras ? <span className="faint">—</span>
+                : r.cameras.missing > 0 ? <Badge tone={r.camera_fault ? 'crit' : 'warn'}>{r.cameras.connected} of {r.cameras.expected}</Badge>
+                    : <span className="num muted">{r.cameras.connected}</span>,
+        },
         { key: 'grade', label: 'Grade', sort: r => r.grade, render: r => <Grade grade={r.grade} /> },
         { key: 'site', label: 'Site', sort: r => r.site?.name, render: r => r.site ? <span className="muted">{r.site.name}</span> : <span className="faint">No site</span> },
         { key: 'seen', label: 'Last data', align: 'r', sort: r => -(r.last_seen || 0), render: r => <span className="faint">{fmtAgo(r.last_seen)}</span> },

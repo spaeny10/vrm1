@@ -242,6 +242,8 @@ async function askTheFleet(question, history = []) {
         const word = { good: 'healthy', watch: 'watch', attention: 'needs attention', offline: 'offline', unknown: 'not monitored', inactive: 'not in service' };
         healthContext = `\n\nOMNI health status (${board.length} trailers):\n` + board.map(r =>
             `${r.unit}: ${word[r.health] || r.health}${r.diagnosis ? ` (${r.diagnosis})` : ''} | ${r.in_service ? 'in service' : 'not in service'} | ${r.site?.name || 'no site'}${r.customer?.name ? ` | ${r.customer.name}` : ''}`
+            + (r.cameras ? ` | cameras ${r.cameras.connected}/${r.cameras.expected}` : '')
+            + (r.cerbo_link ? ` | Cerbo ${r.cerbo_link.connected ? (r.cerbo_link.connection === 'wifi' ? `on Wi-Fi${r.cerbo_link.signal != null ? ` ${r.cerbo_link.signal}dBm` : ''}` : 'wired') : 'not on the router'}` : '')
         ).join('\n');
     } catch { /* answer without it */ }
 

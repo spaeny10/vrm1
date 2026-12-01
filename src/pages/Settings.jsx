@@ -959,6 +959,23 @@ function FleetRulesTab() {
                     </div>
                 )}
             </Card>
+            <Card title="Missing camera"
+                foot="OMNI counts the cameras connected to each trailer’s router. A standard trailer should have four; any trailer should have as many as it has shown at once in the past week. A camera has to be gone for 30 minutes before it counts.">
+                {!rules ? <Loading /> : (
+                    <div style={{ display: 'grid', gap: 10 }}>
+                        {[
+                            ['flag', 'Flag it as needing attention', 'The trailer shows “1 of 4 cameras not connected” and counts as needing attention.'],
+                            ['ignore', 'Don’t flag it', 'The count still shows on the trailer and in the Trailers list.'],
+                        ].map(([value, label, hint]) => (
+                            <label key={value} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+                                <input type="radio" name="camera_missing" checked={rules.camera_missing === value} disabled={savingRule}
+                                    onChange={() => setRule({ camera_missing: value }, value === 'flag' ? 'Missing cameras are flagged' : 'Missing cameras are no longer flagged')} style={{ marginTop: 3 }} />
+                                <span><span style={{ fontWeight: 550 }}>{label}</span><span className="faint" style={{ display: 'block', fontSize: 12.5 }}>{hint}</span></span>
+                            </label>
+                        ))}
+                    </div>
+                )}
+            </Card>
             <Card title="Data retention">
                 <div style={{ display: 'grid', gap: 16 }}>
                     <KV items={[

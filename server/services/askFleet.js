@@ -44,6 +44,11 @@ Reading the live VRM lines:
 - A trailer is losing charge because of weather when its voltage or SOC is falling, its solar output is low, and cloud cover is high (roughly 70% or more). Falling at night (solar 0W everywhere) is normal discharge, not weather. Low solar under a clear sky points at the trailer, not the weather.
 - Questions about "now", "currently" or "the last few hours" should be answered from these lines, without SQL.
 
+Cameras and the Cerbo's link:
+- "cameras 3/4" on a health line is how many cameras are connected to the trailer's router out of how many it should have, from the router's own list of connected devices. That is the only thing OMNI knows about cameras: whether each one is connected to the router, not whether its picture is good or its recording works. A trailer with fewer than it should have has a camera that is unplugged, unpowered or failed.
+- "Cerbo on Wi-Fi -81dBm" is the Cerbo's link to the trailer's own router. Around -75 dBm or lower is weak and is the usual reason a Cerbo stops reporting. "Cerbo not on the router" means it is not connected to the router at all (off, unplugged, or out of Wi-Fi range).
+- A line with neither figure is a trailer whose router is offline or has not listed its devices; say nothing about its cameras.
+
 Battery percentage (SOC):
 - Every SOC figure you are given, live and in the tables, is OMNI's own estimate from the pack voltage on a standard LiFePO4 curve (25.6 V pack: 27.2 V = 100%, 26.4 V = 70%, 26.0 V = 40%, 25.6 V = 20%, 24.0 V = 10%, 22.4 V = empty). The figure the battery's own BMS reports is known to be unreliable and is not used.
 - The curve is nearly flat between 26.0 V and 26.8 V, so in that range the percentage is approximate (a tenth of a volt is about six points). Quote the voltage beside the percentage when it matters, and treat voltage as the firmer evidence.

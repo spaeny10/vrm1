@@ -85,6 +85,8 @@ import { updateDailyEnergy, seedDailyEnergyFromDb } from './services/energy.js';
 import { refreshTrailerJobSiteMap, computeAlerts, isRealDeficit, persistAlertHistory } from './services/alerts.js';
 import { checkGeofences, detectGpsChanges } from './services/geofence.js';
 import { computeYesterdayMetrics, recountDailyBattery } from './services/analyticsJobs.js';
+import { seedRouterClients } from './services/routerClients.js';
+import * as routerClientsDb from './db/routerClients.js';
 import { generateEmbeddingsAsync } from './services/embeddingsJob.js';
 import {
     RATE_PERIOD_DAYS, RENTAL_TRANSITIONS, billingDays, computeAccrued, computeAccruedThisMonth,
@@ -369,6 +371,7 @@ async function start() {
     if (dbAvailable) {
         await loadSolarScoreConfig();
         await loadFleetRules();
+        try { await seedRouterClients(routerClientsDb); } catch (err) { console.error('  Router clients not loaded:', err.message); }
     }
 
     // Seed daily energy from DB before polling starts

@@ -903,6 +903,26 @@ export async function applySchema(client) {
         await client.query(`ALTER TABLE job_sites ADD COLUMN IF NOT EXISTS odoo_job_name TEXT`);
         await client.query(`ALTER TABLE job_sites ADD COLUMN IF NOT EXISTS odoo_order_name TEXT`);
 
+        // What has been seen connected to each router (cameras, the Cerbo), from InControl's client list
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS router_clients (
+        router_id INTEGER NOT NULL,
+        router_name TEXT,
+        mac TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT,
+        manufacturer TEXT,
+        connection TEXT,
+        ip TEXT,
+        ssid TEXT,
+        signal INTEGER,
+        first_seen BIGINT NOT NULL,
+        last_seen BIGINT NOT NULL,
+        PRIMARY KEY (router_id, mac)
+      )`);
+        await client.query(`CREATE TABLE IF NOT EXISTS router_camera_days (router_id INTEGER NOT NULL, day DATE NOT NULL, max_cameras INTEGER NOT NULL, PRIMARY KEY (router_id, day))`);
+        await client.query(`CREATE TABLE IF NOT EXISTS router_camera_state (router_id INTEGER PRIMARY KEY, short_since BIGINT)`);
+
         // Ask the fleet: each person's questions and the answers, kept as conversations
         await client.query(`
       CREATE TABLE IF NOT EXISTS ask_conversations (

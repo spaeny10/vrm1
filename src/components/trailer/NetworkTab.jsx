@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Line, Bar } from 'react-chartjs-2'
-import { fetchPepwaveHistory } from '../../api/vrm'
+import { fetchPepwaveHistory, fetchRouterClients } from '../../api/vrm'
 import { Card, KV, Badge, Seg, Empty, Loading, Dot } from '../../ui'
 import { fmtAgo, fmtDateTime, isoDate, toDate } from '../../ui/format'
 import { baseOptions, chartColors, alpha } from '../../ui/chart'
@@ -17,6 +17,7 @@ export default function NetworkTab({ device }) {
 
     return (
         <div className="stack">
+            <ConnectedDevices device={device} />
             <div className="grid-2">
                 <Card title="Router" meta={device.model} actions={device.online ? <Badge tone="ok" dot>Online</Badge> : <Badge tone="off" dot>Offline</Badge>}>
                     <KV items={[
@@ -128,6 +129,54 @@ function NetworkHistory({ name }) {
                             )}
                         </div>
                     </div>
+                </div>
+            )}
+        </Card>
+    )
+}
+
+// What is plugged into the router: the cameras, the Cerbo and the rest, from InControl's own list.
+// This is all OMNI knows about cameras: whether each one is connected, not what it shows.
+const KIND = { camera: 'Camera', cerbo: 'Cerbo', switch: 'PoE switch', other: 'Other device' }
+function ConnectedDevices({ device }) {
+    const [data, setData] = useState(null)
+    useEffect(() => {
+        let alive = true
+        setData(null)
+        fetchRouterClients(device.name).then(d => { if (alive) setData(d) }).catch(() => { if (alive) setData({ clients: [] }) })
+        return () => { alive = false }
+    }, [device.name])
+    if (!data) return <Card title="Connected devices"><Loading /></Card>
+    const cams = data.cameras
+    const short = data.listed && cams && cams.missing > 0
+    const link = (c) => (c.connection === 'wifi' ? `Wi-Fi${c.signal != null ? ` · ${c.signal} dBm` : ''}${c.ssid ? ` · ${c.ssid}` : ''}` : 'Ethernet')
+    return (
+        <Card title="Connected devices" flush
+            meta={cams ? `${cams.connected} of ${cams.expected} cameras` : null}
+            actions={!data.listed ? <Badge tone="off">{device.online ? 'Not listed yet' : 'Router offline'}</Badge> : short ? <Badge tone="crit" dot>{cams.missing} camera{cams.missing === 1 ? '' : 's'} not connected</Badge> : cams ? <Badge tone="ok" dot>All cameras connected</Badge> : null}
+            foot={<span className="faint" style={{ fontSize: 12.5 }}>From the router’s own list{data.checked_at ? `, checked ${fmtAgo(data.checked_at)}` : ''}. It shows whether a device is connected to the router, not whether a camera’s picture or recording is working.</span>}>
+            {data.clients.length === 0 ? <Empty compact>{device.online ? 'The router hasn’t listed its devices yet.' : 'Nothing has been seen on this router.'}</Empty> : (
+                <div className="list">
+                    {data.listed && data.cerbo === null && (
+                        <div className="list-row"><Dot tone="off" /><div className="main"><div className="title">Cerbo</div><div className="desc">Never seen on this router. It is off, unplugged, or out of Wi-Fi range.</div></div></div>
+                    )}
+                    {data.clients.map(c => {
+                        const on = c.connected && data.listed
+                        const weak = c.kind === 'cerbo' && on && c.signal != null && c.signal <= -75
+                        return (
+                            <div key={c.mac} className="list-row">
+                                <Dot tone={!on ? (c.kind === 'camera' || c.kind === 'cerbo' ? 'crit' : 'off') : weak ? 'warn' : 'ok'} />
+                                <div className="main">
+                                    <div className="title">{KIND[c.kind]}{c.name && c.kind !== 'cerbo' ? <span className="faint" style={{ fontWeight: 400 }}> {c.name}</span> : null}{weak && <Badge tone="warn">Weak Wi-Fi</Badge>}</div>
+                                    <div className="desc" style={{ overflowWrap: 'anywhere' }}>
+                                        {on ? link(c) : `Not connected · last seen ${fmtAgo(c.last_seen)}`}
+                                        {c.manufacturer && c.kind === 'other' ? ` · ${c.manufacturer}` : ''}
+                                    </div>
+                                </div>
+                                <div className="side mono" title={c.mac}>{c.ip || '—'}</div>
+                            </div>
+                        )
+                    })}
                 </div>
             )}
         </Card>
