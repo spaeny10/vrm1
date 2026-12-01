@@ -75,6 +75,11 @@ export const WEATHER_CACHE_TTL = 60 * 60 * 1000; // 1 hour
 export const FREEZE_THRESHOLD_C = Number.isFinite(parseFloat(process.env.FREEZE_THRESHOLD_C))
     ? parseFloat(process.env.FREEZE_THRESHOLD_C) : 0;
 export const VRM_STALE_MS = 30 * 60 * 1000;
+// The timezone every daily figure runs on: midnight to midnight where the fleet is (lib/days.js)
+export const FLEET_TIMEZONE = (() => {
+    const tz = process.env.FLEET_TIMEZONE || 'America/Chicago';
+    try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return tz; } catch { return 'America/Chicago'; }
+})();
 // A Cerbo that has been silent this long while its router is online is a
 // fault to fix ("attention"); under it, the trailer is only on "watch".
 export const CERBO_SILENT_ATTENTION_MS = 2 * 60 * 60 * 1000;

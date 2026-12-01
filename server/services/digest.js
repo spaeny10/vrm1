@@ -5,6 +5,7 @@ import { computeAlerts } from './alerts.js';
 import { sendDigestEmail, isEmailConfigured } from '../email.js';
 import { buildTrailerBoard, summarize } from './board.js';
 import { solarScoreConfig } from '../state.js';
+import { addDays, daysAgo, dayStart } from '../lib/days.js';
 
 // --- Morning digest ---
 // Built from the same board rows as the dashboard, so the email and the
@@ -12,9 +13,7 @@ import { solarScoreConfig } from '../state.js';
 // trailer, health and wording decided in services/board.js.
 export async function buildDigestData() {
     const db = getPool();
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toISOString().slice(0, 10);
+    const yesterdayStr = daysAgo(1);      // the fleet's yesterday, midnight to midnight there
 
     const rows = await buildTrailerBoard();
     const summary = summarize(rows);
@@ -60,7 +59,7 @@ export async function buildDigestData() {
                 FROM daily_energy_summary
                 WHERE date = $1::date AND expected_yield_wh > 0 AND site_id = ANY($2::int[])
                   -- a day that ended with a full battery was throttled, not underperforming
-                  AND (battery_soc_eod IS NULL OR battery_soc_eod < $3)
+                  AND (COALESCE(battery_soc_peak, battery_soc_eod) IS NULL OR COALESCE(battery_soc_peak, battery_soc_eod) < $3)
                 ORDER BY percent DESC
             `, [yesterdayStr, siteIds, solarScoreConfig.throttle_soc_threshold]);
             performers.push(...perf.rows.map(r => ({
@@ -74,11 +73,10 @@ export async function buildDigestData() {
             const net = await db.query(`
                 SELECT device_name, MAX(usage_mb) / 1024.0 AS total_gb, AVG(rsrp) AS avg_signal
                 FROM pepwave_snapshots
-                WHERE timestamp >= extract(epoch from $1::date) * 1000
-                  AND timestamp < extract(epoch from ($1::date + interval '1 day')) * 1000
+                WHERE timestamp >= $1 AND timestamp < $3
                   AND device_name = ANY($2::text[])
                 GROUP BY device_name
-            `, [yesterdayStr, routerNames]);
+            `, [dayStart(yesterdayStr), routerNames, dayStart(addDays(yesterdayStr, 1))]);
             const withSignal = net.rows.filter(r => r.avg_signal != null);
             networkSummary.total_data_gb = net.rows.reduce((s, r) => s + (parseFloat(r.total_gb) || 0), 0);
             networkSummary.avg_signal_dbm = withSignal.length

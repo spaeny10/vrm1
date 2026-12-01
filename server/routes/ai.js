@@ -2,6 +2,7 @@ import { TRAILER_SPECS, anthropic, AI_QUERY_MODEL, batteryFor, BATTERY_NOTE } fr
 import { listTickets, listAskConversations, getAskConversation, getAskMessages, createAskConversation, addAskExchange, deleteAskConversation, getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
 import { embedAlerts, embedJobSites, embedMaintenanceLogs, embedPepwaveDevices, embedSiteSnapshots, generateQueryEmbedding, isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { hasVrmData, todayStr } from '../lib/util.js';
+import { FLEET_TZ } from '../lib/days.js';
 import { aiLimiter, requireRole } from '../middleware/auth.js';
 import { computeAlerts } from '../services/alerts.js';
 import { computeTrailerIntelligence } from '../services/intelligence.js';
@@ -90,11 +91,11 @@ Database tables:
    solar_yield_kwh REAL, avg_voltage REAL, avg_signal_bar REAL, data_usage_mb REAL,
    uptime_percent REAL, created_at BIGINT (ms). UNIQUE(site_id, date)
 
-7. daily_energy_summary — Daily solar yield and consumption per trailer
+7. daily_energy_summary — Daily solar yield and consumption per trailer. A day runs midnight to midnight on the fleet's clock (US Central), not UTC.
    Columns: site_id INTEGER, date DATE, site_name TEXT, yield_wh NUMERIC (solar Wh),
    consumed_wh NUMERIC (consumption Wh), soc_start_of_day REAL, expected_yield_wh NUMERIC,
    consumption_source TEXT ('DC power accumulation' = the measured load added up over the day, the normal source | 'SOC delta estimate' = a rough estimate when no load is read | 'CE diagnostic' = older rows: battery depth below full, not a day's use),
-   battery_soc_eod REAL (end-of-day battery SOC %), mppt_state_eod INTEGER (0-7: 0=Off, 3=Bulk, 4=Absorption, 5=Float, 6=Storage),
+   battery_soc_eod REAL (battery SOC % at the end of the day, i.e. midnight), battery_soc_peak REAL (the highest it got that day), reached_float BOOLEAN (the charger reached float that day: battery full, charger holding back), mppt_state_eod INTEGER (charger state at the day's last reading: 0=Off, 3=Bulk, 4=Absorption, 5=Float, 6=Storage),
    updated_at BIGINT (ms). PRIMARY KEY(site_id, date)
 
 8. site_notes — Communications and log of interactions per job site
@@ -341,6 +342,7 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
         const ctx = [
             `TRAILER: ${snapshot.site_name} (ID: ${siteId})`,
             `TIMESTAMP: ${new Date().toISOString()}`,
+            `FLEET DAY: ${todayStr()}, local time ${new Date().toLocaleTimeString('en-US', { timeZone: FLEET_TZ, hour: '2-digit', minute: '2-digit' })}. Daily figures run midnight to midnight on this clock (${FLEET_TZ}).`,
             '',
             '=== HARDWARE SPECIFICATIONS ===',
             `Solar: ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W panels = ${TRAILER_SPECS.solar.total_watts}W total capacity`,
@@ -436,7 +438,7 @@ Consider:
 - Any temperature or voltage concerns?
 - Are there active alarms or error codes that need attention?
 - Daily consumption is the trailer's measured load added up over the day ("DC power accumulation"). A day marked "SOC delta estimate" is only a rough estimate.
-- Days run on UTC, so today's yield and consumption are a part day: never compare them with a full day.
+- Today's yield and consumption cover midnight to now on the fleet's clock: a part day. Never compare them with a full day; judge them against the local time given.
 - In the daily history, "?" means that figure was not being read that day. It is unknown, not zero: do not count it as a day without sun or without load.
 - A reading that is not listed is not measured on this trailer. Its absence is not a fault and needs no recommendation.
 

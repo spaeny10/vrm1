@@ -12,6 +12,7 @@ import { updateDailyEnergy } from './energy.js';
 import { estimateSoc } from './soc.js';
 import { readInstallation, shouldRead } from './vrmMeta.js';
 import { liveRecords, goneDevices, misreadSolar } from './diag.js';
+import { daysAgo } from '../lib/days.js';
 import { forgetMisreadSolar } from './solarRepair.js';
 import { vrmMeta } from '../state.js';
 import { fetchSolarIrradiance } from './weather.js';
@@ -174,9 +175,7 @@ export async function pollAllSites() {
                     if (live) updateDailyEnergy(site.idSite, site.name, yieldToday, consumedAh, batteryVoltage, snapshot.battery_soc, dcLoadW, loadCurrent, expectedYieldWh, yieldYesterday);
 
                     if (live && yieldYesterday !== null) {
-                        const yesterday = new Date();
-                        yesterday.setDate(yesterday.getDate() - 1);
-                        const yestStr = yesterday.toISOString().slice(0, 10);
+                        const yestStr = daysAgo(1);
                         if (!dailyEnergy.has(site.idSite)) dailyEnergy.set(site.idSite, {});
                         const siteData = dailyEnergy.get(site.idSite);
                         if (!siteData[yestStr]) {

@@ -1,3 +1,4 @@
+import { daysAgo } from '../lib/days.js';
 import { TRAILER_SPECS } from '../config.js';
 import { computeDailyMetrics, getAllDailyEnergy, getAnalyticsByJobSite, getAnalyticsByTrailer, getAnalyticsDateRange, getBatteryHistory, getFleetAnalyticsSummary, getJobSiteRankings, getPool } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
@@ -55,15 +56,15 @@ app.post('/api/analytics/backfill', requireRole('admin'), async (req, res) => {
         // Step 1: Backfill analytics_daily_metrics from snapshots
         let metricsRows = 0;
         for (let i = 1; i <= days; i++) {
-            const date = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+            const date = daysAgo(i);
             const count = await computeDailyMetrics(date);
             metricsRows += count;
         }
         console.log(`  Backfill: computed ${metricsRows} analytics_daily_metrics rows for ${days} days`);
 
         // Step 2: Backfill expected_yield_wh in daily_energy_summary using historical weather
-        const startDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-        const endDate = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+        const startDate = daysAgo(days);
+        const endDate = daysAgo(1);
 
         // Find rows missing expected_yield_wh
         const missing = await db.query(

@@ -22,7 +22,8 @@ const { resolveFleet, setRoster } = await import('./roster.js');
 
 const DAY = 86400000;
 const now = Date.now();
-const date = (daysAgo) => new Date(now - daysAgo * DAY).toISOString().slice(0, 10);
+const { daysAgo: fleetDaysAgo } = await import('../lib/days.js');
+const date = (n) => fleetDaysAgo(n, now);      // the fleet's days, as the alerts count them
 const snap = (id, name, soc, ageMs = 60000) => ({ site_id: id, site_name: name, vrm_timestamp: now - ageMs, battery_soc: soc, battery_voltage: 26 });
 // N days of real deficit ending yesterday
 const deficit = (name, days, socEod = 40) => Object.fromEntries(Array.from({ length: days }, (_, i) =>
@@ -93,4 +94,14 @@ test('a gap between solar and use that is inside the error of the two figures is
     assert.equal(shortOfSolar({ yield_wh: 0, consumed_wh: 120 }), 0);           // a few minutes into the day
     assert.equal(shortOfSolar({ yield_wh: null, consumed_wh: 1400 }), 0);       // solar not known that day
     assert.equal(shortOfSolar({ yield_wh: 2500, consumed_wh: 2000 }), 0);
+});
+
+test('a small shortfall on a day the battery filled and the charger floated is throttling, whatever midnight read', async () => {
+    const { isRealDeficit } = await import('./alerts.js');
+    // Midnight on the fleet's clock: the charger is off and the battery has carried the evening's load
+    assert.equal(isRealDeficit({ battery_soc_eod: 84, mppt_state_eod: 0, battery_soc_peak: 100, reached_float: true }, 400).real, false);
+    assert.equal(isRealDeficit({ battery_soc_eod: 84, mppt_state_eod: 0, battery_soc_peak: 71, reached_float: false }, 400).real, true);
+    assert.equal(isRealDeficit({ battery_soc_eod: 84, mppt_state_eod: 0, battery_soc_peak: 100, reached_float: true }, 1400).real, true);   // too big to be throttling
+    // A day recorded before the peak was kept: judged on its last reading, as before
+    assert.equal(isRealDeficit({ battery_soc_eod: 95, mppt_state_eod: 5 }, 400).real, false);
 });

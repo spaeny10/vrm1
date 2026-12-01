@@ -1,7 +1,7 @@
 import {
     dailyEnergy, trailerJobSiteMap, snapshotCache, dbAvailable,
 } from '../state.js';
-import { todayStr, mpptStateToString, hasVrmData } from '../lib/util.js';
+import { todayStr, hasVrmData } from '../lib/util.js';
 import { DEFICIT_URGENT_BELOW_SOC } from '../config.js';
 import { isMonitored } from './roster.js';
 import { getTrailerAssignments, insertAlertHistory, resolveAlert, getActiveAlerts, updateActiveAlert } from '../db.js';
@@ -132,10 +132,13 @@ export function isRealDeficit(dayData, deficitWh) {
         return { real: true, reason: null, details: null };
     }
 
-    // Check throttling conditions
+    // Did the charger hold back because the battery was full? Judged over the whole day: how high the
+    // battery got and whether the charger reached float. A day ends at midnight, hours after the sun, so
+    // the last reading says neither. (Days recorded before these were kept fall back on that last reading.)
     const mpptState = dayData.mppt_state_eod;
-    const isThrottled = mpptState === 5 || mpptState === 6;  // Float or Storage
-    const isHighSoc = dayData.battery_soc_eod !== null && dayData.battery_soc_eod >= 88;
+    const isThrottled = dayData.reached_float != null ? !!dayData.reached_float : (mpptState === 5 || mpptState === 6);
+    const fullest = dayData.battery_soc_peak ?? dayData.battery_soc_eod ?? null;
+    const isHighSoc = fullest !== null && fullest >= 88;
     const isSmallDeficit = deficitWh < 1000;  // <1 kWh
 
     // All three conditions met = idle throttling, not a real problem
@@ -143,7 +146,7 @@ export function isRealDeficit(dayData, deficitWh) {
         return {
             real: false,
             reason: 'idle_throttled',
-            details: `EOD: ${dayData.battery_soc_eod?.toFixed(0)}% SOC, MPPT ${mpptStateToString(mpptState)}, ${(deficitWh / 1000).toFixed(2)} kWh deficit`
+            details: `Battery reached ${Number(fullest).toFixed(0)}% and the charger went to float; ${(deficitWh / 1000).toFixed(2)} kWh short`
         };
     }
 

@@ -1,6 +1,7 @@
 import { TRAILER_SPECS, batteryFor } from '../config.js';
 import { dailyEnergy, socStartOfDay, consumptionAccumulator, dbAvailable, snapshotCache, yieldTracker } from '../state.js';
 import { todayStr, extractMpptState } from '../lib/util.js';
+import { dayOf, daysAgo } from '../lib/days.js';
 import { upsertDailyEnergy, getAllDailyEnergy } from '../db.js';
 
 // How much solar came in between two readings of a trailer's "yield today" counter, in kWh.
@@ -60,7 +61,7 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
         let added = parts.now;
         if (parts.earlier > 0) {
             // The rest of the trailer's finished day: made before its counter stopped moving
-            const madeOn = new Date(movedAt).toISOString().slice(0, 10);
+            const madeOn = dayOf(movedAt);
             if (madeOn === date) added += parts.earlier;
             else if (siteData[madeOn]) {
                 siteData[madeOn].yield_wh = Math.round(((siteData[madeOn].yield_wh || 0) + parts.earlier * 1000) * 10) / 10;
@@ -119,6 +120,12 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
     const snapshot = snapshotCache.get(siteId);
     const mpptStateEod = extractMpptState(snapshot);
 
+    // Over the whole day: how high the battery got, and whether the charger reached float (battery full,
+    // charger holding back). The reading at midnight says neither.
+    const before = siteData[date];
+    const socPeak = batterySoc != null ? Math.max(batterySoc, before?.battery_soc_peak ?? batterySoc) : (before?.battery_soc_peak ?? null);
+    const reachedFloat = !!before?.reached_float || mpptStateEod === 5 || mpptStateEod === 6;
+
     siteData[date] = {
         site_name: siteName,
         yield_wh: yieldWh,
@@ -127,6 +134,8 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
         expected_yield_wh: expectedYieldWh ?? siteData[date]?.expected_yield_wh ?? null,
         battery_soc_eod: batterySoc,         // NEW: End-of-day SOC
         mppt_state_eod: mpptStateEod,        // NEW: End-of-day MPPT state
+        battery_soc_peak: socPeak,
+        reached_float: reachedFloat,
         updated: now,
     };
 
@@ -134,13 +143,11 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
     if (dbAvailable) {
         const socVal = socStartOfDay.get(siteId);
         const socForDb = (socVal && socVal.date === date) ? socVal.soc : null;
-        upsertDailyEnergy(siteId, date, siteName, yieldWh, consumedWh, socForDb, siteData[date].expected_yield_wh, consumptionSource, batterySoc, mpptStateEod).catch(() => { });
+        upsertDailyEnergy(siteId, date, siteName, yieldWh, consumedWh, socForDb, siteData[date].expected_yield_wh, consumptionSource, batterySoc, mpptStateEod, socPeak, reachedFloat).catch(() => { });
     }
 
     // Prune entries older than 14 days
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - 14);
-    const cutoffStr = cutoff.toISOString().slice(0, 10);
+    const cutoffStr = daysAgo(14);
     for (const d of Object.keys(siteData)) {
         if (d < cutoffStr) delete siteData[d];
     }
@@ -170,6 +177,8 @@ export async function seedDailyEnergyFromDb() {
                     // without it every reloaded day reads as a real deficit
                     battery_soc_eod: row.battery_soc_eod != null ? Number(row.battery_soc_eod) : null,
                     mppt_state_eod: row.mppt_state_eod != null ? Number(row.mppt_state_eod) : null,
+                    battery_soc_peak: row.battery_soc_peak != null ? Number(row.battery_soc_peak) : null,
+                    reached_float: row.reached_float ?? null,
                     updated: Date.now(),
                 };
             }

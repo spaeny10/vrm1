@@ -12,7 +12,7 @@ import {
     Page, Card, Stats, Stat, Dot, Badge, Soc, Signal, Tabs, Seg, Chips, Search, Drawer, Empty, AllClear,
     Loading, DataTable, KV, Icon,
 } from '../ui'
-import { fmtDate, fmtDateShort, fmtAgo, fmtNum, fmtPct, fmtKwh, plural } from '../ui/format'
+import { fmtDate, fmtDateShort, fmtAgo, fmtNum, fmtPct, fmtKwh, plural, isoDate } from '../ui/format'
 import { baseOptions, chartColors, alpha } from '../ui/chart'
 import { generateCSV, downloadCSV } from '../utils/csv'
 
@@ -94,9 +94,9 @@ function EnergyTab({ alertsQ, theme }) {
     const alerts = alertsQ.data?.alerts || []
     const history = hist?.alerts || []
 
-    // Sum every trailer's daily totals; only complete days (the server's "today" is UTC)
+    // Sum every trailer's daily totals; only complete days. "Today" is the server's: the fleet's own day
     const series = useMemo(() => {
-        const today = new Date().toISOString().slice(0, 10)
+        const today = energy?.today || isoDate(Date.now())
         const src = siteId === 'all' ? records : records.filter(r => String(r.site_id) === siteId)
         const byDate = new Map()
         for (const r of src) {
@@ -109,7 +109,7 @@ function EnergyTab({ alertsQ, theme }) {
             }
         }
         return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-14)
-    }, [records, siteId])
+    }, [records, siteId, energy])
 
     const chart = useMemo(() => {
         const c = chartColors()

@@ -12,6 +12,7 @@
 // ============================================================
 import bcrypt from 'bcryptjs'
 import { initDb, getPool, computeDailyMetrics } from '../../server/db.js'
+import { daysAgo } from '../../server/lib/days.js'
 import { COMPANIES, SITES, TRAILERS, telemetry, cellular, trailerPosition, siteByKey, vrmName, ic2Name, staleDaysOf, routerDown } from './fleet.js'
 
 // Demo-only logins (local demo database). Each maps to a persona.
@@ -205,7 +206,7 @@ async function main() {
     for (const t of TRAILERS) {
         if (t.vrm === false || t.scenario === 'no_data') continue
         for (let d = 14; d >= 1; d--) {
-            const date = dateStr(now - d * DAY)
+            const date = daysAgo(d, now)      // the fleet's days, as the app counts them
             const full = telemetry(t, new Date(now - d * DAY)).yieldYesterday * 1000
             const noise = 0.88 + ((t.seed * 13 + d * 7) % 10) / 40
             let yieldWh = Math.round(full * noise)
@@ -226,7 +227,7 @@ async function main() {
         }
     }
     for (let d = 7; d >= 1; d--) {
-        try { await computeDailyMetrics(dateStr(now - d * DAY)) } catch (e) { console.warn('  metrics', e.message) }
+        try { await computeDailyMetrics(daysAgo(d, now)) } catch (e) { console.warn('  metrics', e.message) }
     }
 
     // ---------- Maintenance ----------

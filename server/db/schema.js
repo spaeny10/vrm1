@@ -425,6 +425,9 @@ export async function applySchema(client) {
         // Add end-of-day state columns for intelligent deficit detection
         await client.query(`ALTER TABLE daily_energy_summary ADD COLUMN IF NOT EXISTS battery_soc_eod REAL`);
         await client.query(`ALTER TABLE daily_energy_summary ADD COLUMN IF NOT EXISTS mppt_state_eod INTEGER`);
+        // Over the whole day: the highest the battery got, and whether the charger reached float
+        await client.query(`ALTER TABLE daily_energy_summary ADD COLUMN IF NOT EXISTS battery_soc_peak REAL`);
+        await client.query(`ALTER TABLE daily_energy_summary ADD COLUMN IF NOT EXISTS reached_float BOOLEAN`);
 
         // Alert history (persists across server restarts)
         await client.query(`

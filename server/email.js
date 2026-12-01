@@ -1,4 +1,5 @@
 import sgMail from '@sendgrid/mail';
+import { dayOf, daysAgo } from './lib/days.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -319,9 +320,7 @@ export async function sendDigestEmail(recipients, digestData) {
     const to = Array.isArray(recipients) ? recipients : [recipients];
     if (to.length === 0) return;
 
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayStr = yesterday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const yesterdayStr = new Date(`${daysAgo(1)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
     // === YESTERDAY'S FLEET SUMMARY ===
     const yesterdaySection = `
@@ -461,7 +460,7 @@ export async function sendDigestEmail(recipients, digestData) {
 
     const bodyContent = `${yesterdaySection}${currentSection}${noIssues}${needsAttentionSection}${maintenanceSection}${performanceSection}${networkSection}`;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayOf();
     const subject = `BIGView OMNI — Morning Digest for ${today}`;
 
     const msg = {

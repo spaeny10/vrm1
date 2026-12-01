@@ -82,7 +82,8 @@ export default function TrailerDetail() {
     const soc = row?.soc ?? row?.last_soc ?? d.soc
     const bmsSoc = row?.bms_soc ?? d.soc
     const solarW = d.solarW ?? row?.solar_w
-    const yieldToday = d.yieldToday ?? row?.yield_today_kwh
+    // Solar today is OMNI's count since midnight (the board row); the Cerbo's own counter is the fallback
+    const yieldToday = row?.yield_today_kwh ?? d.yieldToday
     const expected = row?.expected_yield_kwh ?? (intel ? intel.location.expected_daily_yield_wh / 1000 : null)
     const loadW = d.loadW ?? row?.load_w
     const temp = d.temp ?? row?.battery_temp

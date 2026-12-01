@@ -28,7 +28,7 @@ import {
     getComponents, insertComponent, updateComponent,
     computeDailyMetrics, getFleetAnalyticsSummary, getJobSiteRankings,
     getAnalyticsByJobSite, getAnalyticsByTrailer, getAnalyticsDateRange,
-    upsertDailyEnergy, getAllDailyEnergy, recomputeDailyYield, recomputeDailyConsumption,
+    upsertDailyEnergy, getAllDailyEnergy, recomputeDailyYield, recomputeDailyConsumption, recomputeDailyBattery, dropFutureDays,
     insertAlertHistory, resolveAlert, getActiveAlerts, getAlertHistory,
     getBatteryHistory,
     createUser, getUserByUsername, getUserById, getUsers, updateUser, deleteUser,
@@ -379,8 +379,17 @@ async function start() {
         // Each day's solar is recounted from the stored readings first: two weeks the first time (days were
         // once recorded as the last counter reading, which is wrong for a trailer whose counter resets
         // mid-day), then yesterday and today on every start, which also covers the time the server was down.
+        // Days run midnight to midnight on the fleet's clock (lib/days.js), not UTC. The first start after
+        // that change re-cuts the last two weeks: solar, consumption and the battery's day.
+        let recut = false;
         try {
-            const first = (await getSetting('daily_yield_recounted_v4', 'no')) !== 'yes';
+            recut = (await getSetting('daily_days_local_v1', 'no')) !== 'yes';
+            if (recut) console.log(`  Days now run on the fleet's clock: ${await dropFutureDays()} part-day rows dated ahead of today dropped`);
+        } catch (err) {
+            console.error('  Could not prepare the move to local days:', err.message);
+        }
+        try {
+            const first = recut || (await getSetting('daily_yield_recounted_v4', 'no')) !== 'yes';
             const changed = await recomputeDailyYield(first ? 14 : 1);
             if (first) await setSetting('daily_yield_recounted_v4', 'yes');
             console.log(`  Daily solar recounted from readings: ${changed.length} day${changed.length === 1 ? '' : 's'} corrected${first ? ' (two-week recount)' : ''}`);
@@ -390,12 +399,21 @@ async function start() {
         // Each day's consumption likewise: the running total lives in memory, so a restart used to begin the
         // day again from nothing. Two weeks the first time, then yesterday and today on every start.
         try {
-            const first = (await getSetting('daily_consumption_recounted_v1', 'no')) !== 'yes';
+            const first = recut || (await getSetting('daily_consumption_recounted_v1', 'no')) !== 'yes';
             const changed = await recomputeDailyConsumption(first ? 14 : 1);
             if (first) await setSetting('daily_consumption_recounted_v1', 'yes');
             console.log(`  Daily consumption recounted from readings: ${changed.length} day${changed.length === 1 ? '' : 's'} corrected${first ? ' (two-week recount)' : ''}`);
         } catch (err) {
             console.error('  Daily consumption recount failed:', err.message);
+        }
+        if (recut) {
+            try {
+                const n = await recomputeDailyBattery(14);
+                await setSetting('daily_days_local_v1', 'yes');
+                console.log(`  Battery start, end and peak of each day re-read on the fleet's clock: ${n} trailer-days`);
+            } catch (err) {
+                console.error('  Daily battery re-read failed:', err.message);
+            }
         }
         await seedDailyEnergyFromDb();
         // The last month's daily battery figures, worked out again from voltage (once, in the background)

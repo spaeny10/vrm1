@@ -73,7 +73,9 @@ export async function computeTrailerIntelligence(siteId) {
     const expectedDailyYieldWh = specs.solar.total_watts * peakSunHours * specs.solar.system_efficiency;
 
     // --- Solar Score (yesterday's completed day, not today's moving target) ---
-    const actualYieldTodayWh = snapshot.solar_yield_today !== null ? snapshot.solar_yield_today * 1000 : null;
+    // Today's solar is OMNI's own count for the fleet's day; the trailer's counter only when there is none yet
+    const countedTodayWh = (dailyEnergy.get(siteId) || {})[todayStr()]?.yield_wh ?? null;
+    const actualYieldTodayWh = countedTodayWh ?? (snapshot.solar_yield_today !== null ? snapshot.solar_yield_today * 1000 : null);
     const todayLiveScore = (actualYieldTodayWh !== null && expectedDailyYieldWh > 0)
         ? Math.round((actualYieldTodayWh / expectedDailyYieldWh) * 1000) / 10
         : null;
@@ -119,7 +121,8 @@ export async function computeTrailerIntelligence(siteId) {
     // the charger had nowhere to put the power, so it throttled. Those days
     // are left out, whatever time of day we happen to be looking.
     const cfg = solarScoreConfig;
-    const endedFull = (d) => d?.battery_soc_eod != null && d.battery_soc_eod >= cfg.throttle_soc_threshold;
+    // "Full" is how high the battery got that day (the reading at midnight is hours of load later)
+    const endedFull = (d) => (d?.battery_soc_peak ?? d?.battery_soc_eod) != null && (d.battery_soc_peak ?? d.battery_soc_eod) >= cfg.throttle_soc_threshold;
     const fullBatteryDays = pastDays.filter(([, d]) => endedFull(d)).length;
     let avg7dScore = null;
     if (pastDays.length > 0) {

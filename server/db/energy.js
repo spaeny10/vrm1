@@ -1,10 +1,12 @@
 import { pool } from './core.js';
+import { dayOf, daysAgo, dayStart, FLEET_TZ } from '../lib/days.js';
+import { storedSocSql } from '../services/soc.js';
 
-export async function upsertDailyEnergy(siteId, date, siteName, yieldWh, consumedWh, socStartOfDay = null, expectedYieldWh = null, consumptionSource = null, batterySocEod = null, mpptStateEod = null) {
+export async function upsertDailyEnergy(siteId, date, siteName, yieldWh, consumedWh, socStartOfDay = null, expectedYieldWh = null, consumptionSource = null, batterySocEod = null, mpptStateEod = null, batterySocPeak = null, reachedFloat = null) {
     if (!pool) return;
     await pool.query(
-        `INSERT INTO daily_energy_summary (site_id, date, site_name, yield_wh, consumed_wh, soc_start_of_day, expected_yield_wh, consumption_source, battery_soc_eod, mppt_state_eod, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `INSERT INTO daily_energy_summary (site_id, date, site_name, yield_wh, consumed_wh, soc_start_of_day, expected_yield_wh, consumption_source, battery_soc_eod, mppt_state_eod, updated_at, battery_soc_peak, reached_float)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (site_id, date) DO UPDATE SET
            site_name = COALESCE($3, daily_energy_summary.site_name),
            yield_wh = COALESCE($4, daily_energy_summary.yield_wh),
@@ -14,8 +16,10 @@ export async function upsertDailyEnergy(siteId, date, siteName, yieldWh, consume
            consumption_source = COALESCE($8, daily_energy_summary.consumption_source),
            battery_soc_eod = COALESCE($9, daily_energy_summary.battery_soc_eod),
            mppt_state_eod = COALESCE($10, daily_energy_summary.mppt_state_eod),
+           battery_soc_peak = GREATEST($12, daily_energy_summary.battery_soc_peak),
+           reached_float = COALESCE($13, false) OR COALESCE(daily_energy_summary.reached_float, false),
            updated_at = $11`,
-        [siteId, date, siteName, yieldWh, consumedWh, socStartOfDay, expectedYieldWh, consumptionSource, batterySocEod, mpptStateEod, Date.now()]
+        [siteId, date, siteName, yieldWh, consumedWh, socStartOfDay, expectedYieldWh, consumptionSource, batterySocEod, mpptStateEod, Date.now(), batterySocPeak, reachedFloat]
     );
 }
 
@@ -26,9 +30,9 @@ export async function upsertDailyEnergy(siteId, date, siteName, yieldWh, consume
 // stored: that says nothing about the sun, so the day keeps the figure it had (the frozen counter).
 export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings = 100, now = Date.now() } = {}) {
     if (!pool) return [];
-    const firstDay = new Date(now - days * 86400000).toISOString().slice(0, 10);
+    const firstDay = daysAgo(days, now);
     // One extra day of readings, so the first day counted has a reading before it
-    const since = Date.parse(`${firstDay}T00:00:00Z`) - 86400000;
+    const since = dayStart(firstDay) - 86400000;
     const result = await pool.query(
         `WITH s AS (
              SELECT site_id, timestamp AS ts, solar_yield_today AS yt, solar_yield_yesterday AS yy,
@@ -60,10 +64,10 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
              SELECT site_id, moved_at AS at, LEAST(GREATEST(yy - pyt, 0), most) AS kwh
                FROM inc WHERE usable AND turned AND moved_at IS NOT NULL
          ), total AS (
-             SELECT site_id, (to_timestamp(at / 1000) AT TIME ZONE 'UTC')::date AS date, ROUND((SUM(kwh) * 1000)::numeric, 1) AS wh
+             SELECT site_id, (to_timestamp(at / 1000) AT TIME ZONE $6::text)::date AS date, ROUND((SUM(kwh) * 1000)::numeric, 1) AS wh
                FROM parts GROUP BY 1, 2
          ), seen AS (
-             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date, COUNT(*) AS readings,
+             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE $6::text)::date AS date, COUNT(*) AS readings,
                     (MIN(yt) = MAX(yt) AND MAX(yt) > 0) AS frozen, ROUND((MAX(yt) * 1000)::numeric, 1) AS frozen_wh
                FROM inc GROUP BY 1, 2
          ), day AS (
@@ -75,10 +79,10 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
             SET yield_wh = day.wh, updated_at = $5
            FROM day
           WHERE e.site_id = day.site_id AND e.date = day.date
-            AND day.date >= $3::date AND (day.readings >= $4 OR day.date = (to_timestamp($5 / 1000.0) AT TIME ZONE 'UTC')::date)
+            AND day.date >= $3::date AND (day.readings >= $4 OR day.date = (to_timestamp($5 / 1000.0) AT TIME ZONE $6::text)::date)
             AND e.yield_wh IS DISTINCT FROM day.wh
         RETURNING e.site_id, e.date, e.yield_wh`,
-        [since, capKw, firstDay, minReadings, now]
+        [since, capKw, firstDay, minReadings, now, FLEET_TZ]
     );
     return result.rows;
 }
@@ -89,8 +93,8 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
 // readings cover at least half of it (today always is). Returns the rows it changed.
 export async function recomputeDailyConsumption(days = 14, { minHours = 12, now = Date.now() } = {}) {
     if (!pool) return [];
-    const firstDay = new Date(now - days * 86400000).toISOString().slice(0, 10);
-    const since = Date.parse(`${firstDay}T00:00:00Z`) - 3600000;
+    const firstDay = daysAgo(days, now);
+    const since = dayStart(firstDay) - 3600000;
     const result = await pool.query(
         `WITH s AS (
              SELECT site_id, timestamp AS ts, GREATEST(dc_load_watts, 0) AS w,
@@ -99,7 +103,7 @@ export async function recomputeDailyConsumption(days = 14, { minHours = 12, now 
               WHERE timestamp >= $1 AND dc_load_watts IS NOT NULL
              WINDOW w AS (PARTITION BY site_id ORDER BY timestamp)
          ), part AS (
-             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date,
+             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE $5::text)::date AS date,
                     CASE WHEN pts IS NOT NULL AND ts - pts <= 3600000 THEN (ts - pts) / 3600000.0 ELSE 0 END AS hours,
                     (w + COALESCE(pw, w)) / 2.0 AS watts
                FROM s
@@ -111,10 +115,10 @@ export async function recomputeDailyConsumption(days = 14, { minHours = 12, now 
             SET consumed_wh = day.wh, consumption_source = 'DC power accumulation', updated_at = $4
            FROM day
           WHERE e.site_id = day.site_id AND e.date = day.date AND day.date >= $2::date
-            AND (day.hours >= $3 OR day.date = (to_timestamp($4 / 1000.0) AT TIME ZONE 'UTC')::date)
+            AND (day.hours >= $3 OR day.date = (to_timestamp($4 / 1000.0) AT TIME ZONE $5::text)::date)
             AND e.consumed_wh IS DISTINCT FROM day.wh
         RETURNING e.site_id, e.date, e.consumed_wh`,
-        [since, firstDay, minHours, now]
+        [since, firstDay, minHours, now, FLEET_TZ]
     );
     return result.rows;
 }
@@ -132,15 +136,53 @@ export async function clearMisreadSolar(siteId, since, until = Date.now()) {
     );
     await pool.query(
         `UPDATE daily_energy_summary SET yield_wh = NULL, updated_at = $3
-          WHERE site_id = $1 AND date > (to_timestamp($2 / 1000.0) AT TIME ZONE 'UTC')::date AND yield_wh IS NOT NULL`,
-        [siteId, since, until]
+          WHERE site_id = $1 AND date > (to_timestamp($2 / 1000.0) AT TIME ZONE $4::text)::date AND yield_wh IS NOT NULL`,
+        [siteId, since, until, FLEET_TZ]
     );
+    return r.rowCount;
+}
+
+// Each day's battery figures from the stored readings: where the battery stood when the day began and
+// ended, how high it got, and whether the charger reached float. Used once, when days moved from UTC
+// to the fleet's own clock: a day that ends at midnight must not be compared with one that ended at 6 pm.
+export async function recomputeDailyBattery(days = 14, { now = Date.now() } = {}) {
+    if (!pool) return 0;
+    const firstDay = daysAgo(days, now);
+    const r = await pool.query(
+        `WITH s AS (
+             SELECT ss.site_id, (to_timestamp(ss.timestamp / 1000) AT TIME ZONE $2::text)::date AS date, ss.timestamp AS ts,
+                    ${storedSocSql('ss')} AS soc, ss.charge_state
+               FROM site_snapshots ss
+              WHERE ss.timestamp >= $1
+         ), d AS (
+             SELECT site_id, date, MAX(soc) AS peak,
+                    (ARRAY_AGG(soc ORDER BY ts DESC) FILTER (WHERE soc IS NOT NULL))[1] AS eod,
+                    (ARRAY_AGG(soc ORDER BY ts) FILTER (WHERE soc IS NOT NULL))[1] AS sod,
+                    COALESCE(BOOL_OR(charge_state ~ '^(5|6)([.]0+)?$'), false) AS floated
+               FROM s GROUP BY 1, 2
+             HAVING COUNT(*) >= 48        -- enough readings to speak for the day
+         )
+         UPDATE daily_energy_summary e
+            SET battery_soc_eod = COALESCE(d.eod, e.battery_soc_eod), battery_soc_peak = d.peak,
+                soc_start_of_day = COALESCE(d.sod, e.soc_start_of_day), reached_float = d.floated
+           FROM d
+          WHERE e.site_id = d.site_id AND e.date = d.date AND d.date >= $3::date`,
+        [dayStart(firstDay), FLEET_TZ, firstDay]
+    );
+    return r.rowCount;
+}
+
+// Rows dated after the fleet's today. While days ran on UTC, the evening's readings were filed under
+// tomorrow; those part-days are dropped and the recounts file the readings under the right day.
+export async function dropFutureDays(now = Date.now()) {
+    if (!pool) return 0;
+    const r = await pool.query(`DELETE FROM daily_energy_summary WHERE date > $1::date`, [dayOf(now)]);
     return r.rowCount;
 }
 
 export async function getDailyEnergy(siteId, days = 14) {
     if (!pool) return [];
-    const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    const cutoff = daysAgo(days);
     const result = await pool.query(
         `SELECT site_id, date, site_name, yield_wh, consumed_wh, soc_start_of_day, expected_yield_wh
          FROM daily_energy_summary
@@ -153,10 +195,10 @@ export async function getDailyEnergy(siteId, days = 14) {
 
 export async function getAllDailyEnergy(days = 14) {
     if (!pool) return [];
-    const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    const cutoff = daysAgo(days);
     const result = await pool.query(
         `SELECT site_id, date, site_name, yield_wh, consumed_wh, soc_start_of_day, expected_yield_wh,
-                battery_soc_eod, mppt_state_eod, consumption_source
+                battery_soc_eod, mppt_state_eod, consumption_source, battery_soc_peak, reached_float
          FROM daily_energy_summary
          WHERE date >= $1::date
          ORDER BY site_id, date ASC`,

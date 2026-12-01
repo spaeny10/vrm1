@@ -137,7 +137,9 @@ export async function buildTrailerBoard() {
             battery_temp: live ? snap.battery_temp : null,
             solar_w: live ? snap.solar_watts : null,
             load_w: live ? snap.dc_load_watts : null,
-            yield_today_kwh: live ? snap.solar_yield_today : null,
+            // Solar since midnight on the fleet's clock, as OMNI counts it. The trailer's own counter resets by
+            // the Cerbo's clock, which on some trailers is hours out; it is only the fallback.
+            yield_today_kwh: live ? (energyToday?.yield_wh != null ? Math.round(energyToday.yield_wh / 10) / 100 : snap.solar_yield_today) : null,
             expected_yield_kwh: energyToday?.expected_yield_wh != null ? energyToday.expected_yield_wh / 1000 : null,
             has_cerbo: !!snap,
             has_router: !!pw,

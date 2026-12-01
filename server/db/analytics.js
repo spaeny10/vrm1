@@ -1,13 +1,14 @@
 import { pool } from './core.js';
 import { storedSocSql } from '../services/soc.js';
+import { addDays, dayStart } from '../lib/days.js';
 
 export async function computeDailyMetrics(dateStr) {
     // Compute daily metrics for a given date (YYYY-MM-DD) from site_snapshots + pepwave_snapshots
     if (!pool) return 0;
 
-    // Convert date string to timestamp range
-    const dayStart = new Date(dateStr + 'T00:00:00Z').getTime();
-    const dayEnd = dayStart + 86400000;
+    // The day runs midnight to midnight on the fleet's clock
+    const from = dayStart(dateStr);
+    const to = dayStart(addDays(dateStr, 1));
 
     const result = await pool.query(`
         INSERT INTO analytics_daily_metrics (date, site_id, avg_soc, min_soc, max_soc, solar_yield_kwh, avg_voltage, avg_signal_bar, data_usage_mb, uptime_percent, created_at)
@@ -17,7 +18,8 @@ export async function computeDailyMetrics(dateStr) {
             AVG(${storedSocSql('ss')}) as avg_soc,
             MIN(${storedSocSql('ss')}) as min_soc,
             MAX(${storedSocSql('ss')}) as max_soc,
-            MAX(ss.solar_yield_today) as solar_yield_kwh,
+            -- the day's solar as counted (the highest counter reading is wrong for a trailer whose counter resets mid-day)
+            COALESCE((SELECT d.yield_wh / 1000.0 FROM daily_energy_summary d WHERE d.site_id = ss.site_id AND d.date = $1::date), MAX(ss.solar_yield_today)) as solar_yield_kwh,
             AVG(ss.battery_voltage) as avg_voltage,
             (SELECT AVG(ps.signal_bar) FROM pepwave_snapshots ps
              INNER JOIN trailer_assignments ta ON ps.device_name = ta.site_name AND ta.site_id = ss.site_id
@@ -42,7 +44,7 @@ export async function computeDailyMetrics(dateStr) {
             avg_signal_bar = EXCLUDED.avg_signal_bar,
             data_usage_mb = EXCLUDED.data_usage_mb,
             uptime_percent = EXCLUDED.uptime_percent
-    `, [dateStr, dayStart, dayEnd, Date.now()]);
+    `, [dateStr, from, to, Date.now()]);
 
     return result.rowCount;
 }

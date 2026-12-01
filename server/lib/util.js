@@ -1,4 +1,5 @@
 import { VRM_STALE_MS } from '../config.js';
+import { dayOf } from './days.js';
 import { pepwaveCache, ic2DeviceIdToSiteId, ic2DeviceIdToName } from '../state.js';
 
 // ============================================================
@@ -25,8 +26,9 @@ export function fmtTempF(celsius) {
     return `${Math.round(Number(celsius) * 9 / 5 + 32) || 0}°F`;
 }
 
+// Today, on the fleet's clock (not UTC): YYYY-MM-DD
 export function todayStr() {
-    return new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+    return dayOf();
 }
 
 export function extractMpptState(snapshot) {

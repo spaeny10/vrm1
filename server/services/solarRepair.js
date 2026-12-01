@@ -10,6 +10,7 @@
 // ============================================================
 import { clearMisreadSolar, getSetting, setSetting } from '../db.js';
 import { dailyEnergy, yieldTracker, dbAvailable } from '../state.js';
+import { dayOf } from '../lib/days.js';
 
 const SETTING = 'solar_misread_repaired';
 const repaired = new Set();
@@ -29,7 +30,7 @@ export async function forgetMisreadSolar(siteId, siteName, misread) {
         await setSetting(SETTING, JSON.stringify([...repaired]));
 
         // The same in memory: those days are not known, and today's count starts from the live charger
-        const from = new Date(misread.since).toISOString().slice(0, 10);
+        const from = dayOf(misread.since);
         const days = dailyEnergy.get(siteId) || {};
         for (const date of Object.keys(days)) if (date > from) days[date].yield_wh = null;
         yieldTracker.delete(siteId);

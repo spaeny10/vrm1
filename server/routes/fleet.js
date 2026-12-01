@@ -1,6 +1,6 @@
 import { TRAILER_SPECS } from '../config.js';
 import { getAlertHistory, getJobSites, getLatestSnapshots, getRentals, getTrailerAssignments, getTrailers } from '../db.js';
-import { hasVrmData } from '../lib/util.js';
+import { hasVrmData, todayStr } from '../lib/util.js';
 import { computeAlerts } from '../services/alerts.js';
 import { computeHealthGrade, computeTrailerIntelligence } from '../services/intelligence.js';
 import { isCurrentIdentity, isMonitored } from '../services/roster.js';
@@ -43,7 +43,8 @@ app.get('/api/fleet/energy', (req, res) => {
         result.push({ site_id: siteId, site_name: siteName, in_service: isMonitored(siteId), days: dailyData });
     }
     result.sort((a, b) => a.site_name.localeCompare(b.site_name, undefined, { numeric: true }));
-    res.json({ success: true, records: result });
+    // `today` is the fleet's day (midnight to midnight there): the one day in the list still being counted
+    res.json({ success: true, today: todayStr(), records: result });
 });
 
 // Fleet alerts

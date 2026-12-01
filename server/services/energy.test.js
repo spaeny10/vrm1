@@ -161,3 +161,31 @@ test("the BMS's consumed-Ah figure is not taken for the day's consumption", () =
     use(5011, 100, 15, -74);
     assert.equal(usedToday(5011).consumed_wh, 25);
 });
+
+// ---- the day is the fleet's day: midnight to midnight Central, not UTC ----
+test('an evening reading belongs to the same day as the afternoon; the day turns over at local midnight', () => {
+    fresh(); consumptionAccumulator.clear();
+    mock.timers.setTime(Date.parse('2026-12-01T02:30:00Z'));        // 8:30 pm Central on Nov 30
+    updateDailyEnergy(601, 'Trailer 601', 3.21, null, 26.3, 66, 100, null, null, 1.64);
+    mock.timers.setTime(Date.parse('2026-12-01T03:00:00Z'));        // 9:00 pm: UTC is already on Dec 1
+    updateDailyEnergy(601, 'Trailer 601', 3.21, null, 26.3, 66, 100, null, null, 1.64);
+    assert.deepEqual(Object.keys(dailyEnergy.get(601)), ['2026-11-30']);
+    assert.equal(dailyEnergy.get(601)['2026-11-30'].consumed_wh, 50);
+    mock.timers.setTime(Date.parse('2026-12-01T06:05:00Z'));        // five past midnight Central
+    updateDailyEnergy(601, 'Trailer 601', 0, null, 26.2, 64, 100, null, null, 3.21);
+    assert.deepEqual(Object.keys(dailyEnergy.get(601)).sort(), ['2026-11-30', '2026-12-01']);
+    assert.equal(dailyEnergy.get(601)['2026-12-01'].yield_wh, 0);
+    mock.timers.setTime(MORNING);
+});
+
+test('how full the battery got is kept for the day, so midnight does not hide a day that reached full', async () => {
+    const { snapshotCache } = await import('../state.js');
+    fresh(); consumptionAccumulator.clear();
+    const at = (soc, state) => { snapshotCache.set(9, { site_id: 9, charge_state: state }); updateDailyEnergy(9, 'Trailer 9', 1, null, 27, soc, 90); mock.timers.setTime(Date.now() + 3600000); };
+    at(62, 3); at(100, 5); at(91, 0); at(84, 0);                    // bulk, float at noon, then the evening's load
+    const day = usedToday(9);
+    assert.equal(day.battery_soc_eod, 84);
+    assert.equal(day.battery_soc_peak, 100);
+    assert.equal(day.reached_float, true);
+    snapshotCache.delete(9);
+});
