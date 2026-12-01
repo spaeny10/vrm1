@@ -1,5 +1,5 @@
 import { acknowledgeAction as dbAcknowledgeAction, unacknowledgeAction as dbUnacknowledgeAction } from '../db.js';
-import { TRAILER_SPECS } from '../config.js';
+import { TRAILER_SPECS, batteryFor } from '../config.js';
 import { getAcknowledgedActions, getUpcomingMaintenance, getBillingPastCalloff, getBillingAtHeadquarters, getUnbilledDeployedTrailers, getDeliveredNotBilling, getGpsSuggestions } from '../db.js';
 import { fmtTempF, hasVrmData, todayStr } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
@@ -133,7 +133,7 @@ app.get('/api/action-queue', async (req, res) => {
                 if (todayData?.consumed_wh > 0) avgConsumption = todayData.consumed_wh;
             }
             if (avgConsumption && avgConsumption > 0 && snapshot.battery_soc !== null) {
-                const usableWh = Math.max(0, (snapshot.battery_soc - TRAILER_SPECS.battery.min_soc_threshold) * TRAILER_SPECS.battery.total_wh / 100);
+                const usableWh = Math.max(0, (snapshot.battery_soc - TRAILER_SPECS.battery.min_soc_threshold) * batteryFor(snapshot.site_name).total_wh / 100);
                 const daysToCritical = Math.round((usableWh / avgConsumption) * 10) / 10;
                 if (daysToCritical <= 3) {
                     actions.push({

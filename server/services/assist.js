@@ -7,7 +7,7 @@
 // person. Nothing here sends an email, changes a price or closes a
 // request; those stay with people.
 // ============================================================
-import { anthropic, AI_MODEL, TRAILER_SPECS } from '../config.js';
+import { anthropic, AI_MODEL, TRAILER_SPECS, BATTERY_NOTE } from '../config.js';
 import {
     getTicket, getTicketMessages, insertTicketMessage,
     getPowerBuckets, getRouterBuckets, getRecentService, getPastTickets, getCustomerMonth, getCompany,
@@ -21,7 +21,7 @@ import { plainAnswer, skyWord } from './askFleet.js';
 
 export const aiConfigured = () => !!anthropic;
 
-const PRODUCT = `BIGView trailers are solar-powered surveillance trailers: ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W panels (${TRAILER_SPECS.solar.total_watts}W), a ${TRAILER_SPECS.battery.voltage}V LiFePO4 battery bank (${(TRAILER_SPECS.battery.total_wh / 1000).toFixed(1)} kWh), a Victron Cerbo that reports power data, a Pepwave cellular router, and cameras. OMNI sees the Cerbo and the router; it cannot see individual cameras. LiFePO4 batteries must not be charged below freezing.`;
+const PRODUCT = `BIGView trailers are solar-powered surveillance trailers: ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W panels (${TRAILER_SPECS.solar.total_watts}W), ${BATTERY_NOTE}, a Victron Cerbo that reports power data, a Pepwave cellular router, and cameras. OMNI sees the Cerbo and the router; it cannot see individual cameras. LiFePO4 batteries must not be charged below freezing.`;
 
 // One model call that returns plain text. Throws when the assistant is not set up or declines.
 export async function write({ system, user, maxTokens = 8000, effort = 'medium' }) {

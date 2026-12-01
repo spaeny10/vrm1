@@ -4,7 +4,7 @@
 // advice, a visit plan, a customer report. None of them sends,
 // bills or closes anything.
 // ============================================================
-import { TRAILER_SPECS } from '../config.js';
+import { TRAILER_SPECS, batteryFor } from '../config.js';
 import { getJobSites, getRentals, getTicketRefs, getUpcomingMaintenance, insertAuditLog } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
 import { aiConfigured, triageTicket, draftReply, reconcileAdvice, customerReport } from '../services/assist.js';
@@ -53,7 +53,7 @@ app.get('/api/forecast/watch', async (req, res) => {
             const intel = await computeTrailerIntelligence(r.site_id).catch(() => null);
             const lat = intel?.location?.latitude ?? r.latitude, lon = intel?.location?.longitude ?? r.longitude;
             if (lat != null && lon != null) places.push({ latitude: lat, longitude: lon });
-            trailers.push({ key: r.key, unit: r.unit, site_id: r.site_id, site: r.site?.name || null, customer: r.customer?.name || null, soc: r.soc, useWh: intel?.energy?.avg_daily_consumption_wh ?? null, lat, lon });
+            trailers.push({ key: r.key, unit: r.unit, site_id: r.site_id, site: r.site?.name || null, customer: r.customer?.name || null, soc: r.soc, total_wh: batteryFor(r.unit).total_wh, useWh: intel?.energy?.avg_daily_consumption_wh ?? null, lat, lon });
         }
         const warm = warmWeather(places);
         if (warm.missing > 0) await Promise.race([warm.done, new Promise(r => setTimeout(r, 5000))]);

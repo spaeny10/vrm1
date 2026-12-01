@@ -10,7 +10,11 @@ setDbAvailable?.(false);
 
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
 // One reading, then an hour passes
-const read = (id, yt, yy) => { updateDailyEnergy(id, `Trailer ${id}`, yt, null, 26.8, null, null, null, null, yy); const t = yieldTracker.get(id); if (t) { t.at -= 3600000; t.changedAt -= 3600000; } };
+// The clock is pinned to mid-morning UTC and each reading moves it on an hour, so no test can straddle midnight
+const MORNING = Date.parse('2026-06-15T08:00:00Z');
+mock.timers.enable({ apis: ['Date'], now: MORNING });
+const fresh = () => { dailyEnergy.clear(); yieldTracker.clear(); mock.timers.setTime(MORNING); };
+const read = (id, yt, yy) => { updateDailyEnergy(id, `Trailer ${id}`, yt, null, 26.8, null, null, null, null, yy); mock.timers.setTime(Date.now() + 3600000); };
 
 test('between two readings, what came in is how far the counter rose', () => {
     near(yieldIncrement({ yt: 0.61, yy: 2.36 }, { yt: 0.68, yy: 2.36 }), 0.07);
@@ -56,7 +60,7 @@ test('nothing to compare with, or too long a gap: nothing is added', () => {
 });
 
 test('a day’s solar is what came in that day, even when the counter resets at midday', () => {
-    dailyEnergy.clear(); yieldTracker.clear();
+    fresh();
     const today = new Date().toISOString().slice(0, 10);
     const feed = (yt, yy) => read(585, yt, yy);
     feed(0.43, 2.25);              // carried over from the trailer's own "day": counts for nothing today
@@ -72,7 +76,7 @@ test('a day’s solar is what came in that day, even when the counter resets at 
 });
 
 test('after a restart the count carries on from what was recorded, and a new day starts from zero', () => {
-    dailyEnergy.clear(); yieldTracker.clear();
+    fresh();
     const today = new Date().toISOString().slice(0, 10);
     dailyEnergy.set(7, { [today]: { yield_wh: 800 } });
     read(7, 1.2, 2.0);    // first reading after the restart
@@ -86,7 +90,7 @@ test('after a restart the count carries on from what was recorded, and a new day
 });
 
 test('a missing reading keeps the day’s count', () => {
-    dailyEnergy.clear(); yieldTracker.clear();
+    fresh();
     const today = new Date().toISOString().slice(0, 10);
     read(9, 1.0, 2.0);
     read(9, 1.4, 2.0);
@@ -101,7 +105,7 @@ test('a finished day’s leftover belongs to the day it was made, not the day th
     near(parts.earlier, 1.86);
     assert.equal(parts.now, 0);
 
-    dailyEnergy.clear(); yieldTracker.clear();
+    fresh();
     const DAY = 86400000;
     const today = new Date().toISOString().slice(0, 10), yesterday = new Date(Date.now() - DAY).toISOString().slice(0, 10);
     dailyEnergy.set(569, { [yesterday]: { yield_wh: 4320 } });

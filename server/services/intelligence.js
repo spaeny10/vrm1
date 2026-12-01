@@ -1,4 +1,4 @@
-import { TRAILER_SPECS, SOLAR_SCORE_DEFAULTS, VRM_STALE_MS, CERBO_SILENT_ATTENTION_MS, DEFICIT_URGENT_BELOW_SOC } from '../config.js';
+import { TRAILER_SPECS, batteryFor, SOLAR_SCORE_DEFAULTS, VRM_STALE_MS, CERBO_SILENT_ATTENTION_MS, DEFICIT_URGENT_BELOW_SOC } from '../config.js';
 import {
     snapshotCache, pepwaveCache, dailyEnergy, gpsCache, trailerJobSiteMap,
     socStartOfDay, solarScoreConfig, dbAvailable, geofenceAlerts, maintStatsCache,
@@ -47,6 +47,7 @@ export async function computeTrailerIntelligence(siteId) {
     if (!snapshot || !hasVrmData(snapshot)) return null;
 
     const specs = TRAILER_SPECS;
+    const battery = batteryFor(snapshot.site_name);        // the bank this trailer carries
 
     // --- Location & Weather ---
     const gps = gpsCache.get(siteId);
@@ -163,22 +164,22 @@ export async function computeTrailerIntelligence(siteId) {
     }
 
     // --- Days of autonomy ---
-    const currentStoredWh = snapshot.battery_soc !== null ? Math.round(specs.battery.total_wh * snapshot.battery_soc / 100) : null;
+    const currentStoredWh = snapshot.battery_soc !== null ? Math.round(battery.total_wh * snapshot.battery_soc / 100) : null;
     const daysOfAutonomy = (currentStoredWh !== null && avgDailyConsumptionWh !== null && avgDailyConsumptionWh > 0)
         ? Math.round((currentStoredWh / avgDailyConsumptionWh) * 10) / 10
         : null;
 
     // --- Predictive: days until SOC hits critical threshold ---
-    const criticalSocPct = specs.battery.min_soc_threshold; // 20%
+    const criticalSocPct = battery.min_soc_threshold; // 20%
     const usableAboveCriticalWh = snapshot.battery_soc !== null && avgDailyConsumptionWh !== null && avgDailyConsumptionWh > 0
-        ? Math.max(0, (snapshot.battery_soc - criticalSocPct) * specs.battery.total_wh / 100)
+        ? Math.max(0, (snapshot.battery_soc - criticalSocPct) * battery.total_wh / 100)
         : null;
     const predictedDaysToCritical = usableAboveCriticalWh !== null && avgDailyConsumptionWh > 0
         ? Math.round((usableAboveCriticalWh / avgDailyConsumptionWh) * 10) / 10
         : null;
 
     // --- Charge time estimate ---
-    const remainingToFullWh = snapshot.battery_soc !== null ? Math.round(specs.battery.total_wh * (1 - snapshot.battery_soc / 100)) : null;
+    const remainingToFullWh = snapshot.battery_soc !== null ? Math.round(battery.total_wh * (1 - snapshot.battery_soc / 100)) : null;
     const currentSolarW = snapshot.solar_watts || 0;
     const chargeTimeHours = (remainingToFullWh !== null && currentSolarW > 50)
         ? Math.round((remainingToFullWh / currentSolarW) * 10) / 10
@@ -202,8 +203,8 @@ export async function computeTrailerIntelligence(siteId) {
         timestamp: snapshot.vrm_timestamp || snapshot.timestamp,
         specs: {
             solar_capacity_w: specs.solar.total_watts,
-            battery_capacity_wh: specs.battery.total_wh,
-            usable_capacity_wh: specs.battery.usable_wh,
+            battery_capacity_wh: battery.total_wh,
+            usable_capacity_wh: battery.usable_wh,
         },
         location: {
             latitude: gps?.latitude ?? null,

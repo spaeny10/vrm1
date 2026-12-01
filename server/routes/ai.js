@@ -1,4 +1,4 @@
-import { TRAILER_SPECS, anthropic, AI_QUERY_MODEL } from '../config.js';
+import { TRAILER_SPECS, anthropic, AI_QUERY_MODEL, batteryFor, BATTERY_NOTE } from '../config.js';
 import { listTickets, listAskConversations, getAskConversation, getAskMessages, createAskConversation, addAskExchange, deleteAskConversation, getAllContentForEmbedding, getBatteryHistory, getEmbeddingStats, getMaintenanceStats, getSnapshotsNear, getUpcomingMaintenance, semanticSearch, upsertEmbedding } from '../db.js';
 import { embedAlerts, embedJobSites, embedMaintenanceLogs, embedPepwaveDevices, embedSiteSnapshots, generateQueryEmbedding, isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { hasVrmData, todayStr } from '../lib/util.js';
@@ -153,7 +153,7 @@ IMPORTANT:
 - For geographic queries (e.g. "trailers in Colorado"), use job_sites.address which contains city/state info. Match on state name: WHERE js.address ILIKE '%Colorado%'. Do NOT match on job site name alone — names like "Big View HQ" don't indicate state.
 - job_sites.name may include city and state (e.g. "Aurora, Colorado") OR be a custom name (e.g. "Big View HQ"). Always use the address field for state/location filtering.
 
-Trailer hardware specs: ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W solar panels (${TRAILER_SPECS.solar.total_watts}W total), ${TRAILER_SPECS.battery.count}x ${TRAILER_SPECS.battery.ah_per_battery}Ah ${TRAILER_SPECS.battery.voltage}V batteries (${TRAILER_SPECS.battery.total_wh}Wh / ${(TRAILER_SPECS.battery.total_wh / 1000).toFixed(1)} kWh total storage).
+Trailer hardware specs: ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W solar panels (${TRAILER_SPECS.solar.total_watts}W total), ${BATTERY_NOTE}.
 
 Intelligence vocabulary (available in live context below):
 - "solar score" → actual yield vs location+weather-adjusted expected yield (0-100+%)
@@ -250,7 +250,7 @@ async function askTheFleet(question, history = []) {
         `VRM sites (${snapshotSummary.length} total):\n${snapshotSummary.join('\n')}` +
         healthContext +
         requestContext +
-        (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar, ${TRAILER_SPECS.battery.total_wh}Wh battery per trailer):\n${intelSummary.join('\n')}` : '') +
+        (intelSummary.length > 0 ? `\n\nIntelligence metrics (specs: ${TRAILER_SPECS.solar.total_watts}W solar; battery ${BATTERY_NOTE}):\n${intelSummary.join('\n')}` : '') +
         maintContext;
 
     const systemPrompt = FLEET_SCHEMA + SQL_RULES + liveContext + CONTEXT_NOTES + ANSWER_RULES + RESPONSE_FORMAT;
@@ -341,7 +341,7 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
             '',
             '=== HARDWARE SPECIFICATIONS ===',
             `Solar: ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W panels = ${TRAILER_SPECS.solar.total_watts}W total capacity`,
-            `Battery: ${TRAILER_SPECS.battery.count}x ${TRAILER_SPECS.battery.ah_per_battery}Ah ${TRAILER_SPECS.battery.voltage}V = ${TRAILER_SPECS.battery.total_wh}Wh (${(TRAILER_SPECS.battery.total_wh / 1000).toFixed(1)} kWh)`,
+            `Battery: ${batteryFor(snapshot.site_name).count}x ${batteryFor(snapshot.site_name).ah_per_battery}Ah ${batteryFor(snapshot.site_name).voltage}V = ${batteryFor(snapshot.site_name).total_wh}Wh (${(batteryFor(snapshot.site_name).total_wh / 1000).toFixed(1)} kWh)`,
             `System efficiency factor: ${TRAILER_SPECS.solar.system_efficiency * 100}%`,
             '',
             '=== LOCATION & WEATHER ===',
@@ -383,7 +383,7 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
             `Days of Autonomy: ${fmt(intel.battery.days_of_autonomy)}`,
             `Est. Charge Time to Full: ${intel.battery.charge_time_hours ? intel.battery.charge_time_hours + 'h' : 'N/A'}`,
             `Battery Temp Status: ${fmt(intel.battery.temp_status)}`,
-            `Stored Energy: ${fmt(intel.battery.stored_wh, 'Wh')} of ${TRAILER_SPECS.battery.total_wh}Wh`,
+            `Stored Energy: ${fmt(intel.battery.stored_wh, 'Wh')} of ${batteryFor(snapshot.site_name).total_wh}Wh`,
             `Avg Daily Consumption: ${fmt(intel.energy.avg_daily_consumption_wh, 'Wh')}`,
             `Consumption Data Source: ${consumptionSource}`,
             `Today Balance: ${fmt(intel.energy.today_balance_wh, 'Wh')}`,
@@ -416,7 +416,7 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
         }
 
         const systemPrompt = `You are an expert solar energy systems analyst for a fleet of construction site trailers.
-Each trailer has ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W solar panels (${TRAILER_SPECS.solar.total_watts}W total) and ${TRAILER_SPECS.battery.count}x ${TRAILER_SPECS.battery.ah_per_battery}Ah ${TRAILER_SPECS.battery.voltage}V batteries (${(TRAILER_SPECS.battery.total_wh / 1000).toFixed(1)} kWh total storage).
+Each trailer has ${TRAILER_SPECS.solar.panels}x ${TRAILER_SPECS.solar.panel_watts}W solar panels (${TRAILER_SPECS.solar.total_watts}W total) and ${BATTERY_NOTE}.
 
 Analyze the trailer data and provide:
 1. STATUS SUMMARY (1-2 sentences: overall health assessment)

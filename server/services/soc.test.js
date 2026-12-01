@@ -86,3 +86,17 @@ test('the figure never leaves 0 to 100', () => {
     assert.equal(estimateSoc({ voltage: 27.3, powerW: 1200, chargeState: 4 }, { soc: 99.9, at: 0 }, HOUR, CAP), 100);
     assert.equal(estimateSoc({ voltage: 22.0, powerW: -500, chargeState: 0 }, { soc: 3, at: 0 }, HOUR, CAP), 0);
 });
+
+test('the battery bank goes by the trailer’s number: 6000 and above carry two 314 Ah packs', async () => {
+    const { batteryFor, TRAILER_SPECS } = await import('../config.js');
+    assert.equal(batteryFor('Trailer 585').total_wh, TRAILER_SPECS.battery.total_wh);
+    assert.equal(batteryFor('Trailer 5018').total_ah, 460);
+    assert.equal(batteryFor('Trailer 6000').total_ah, 628);
+    assert.equal(batteryFor('trailer 6012').total_wh, 16077);
+    assert.equal(batteryFor('RK211-206').total_ah, 460);
+    assert.equal(batteryFor(null).total_ah, 460);
+    // a bigger bank moves less for the same charge
+    const small = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, HOUR, batteryFor('Trailer 585').total_wh);
+    const big = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, HOUR, batteryFor('Trailer 6001').total_wh);
+    assert.ok(big < small, `${big} vs ${small}`);
+});

@@ -1,4 +1,4 @@
-import { TRAILER_SPECS } from '../config.js';
+import { TRAILER_SPECS, batteryFor } from '../config.js';
 import { dailyEnergy, socStartOfDay, consumptionAccumulator, dbAvailable, snapshotCache, yieldTracker } from '../state.js';
 import { todayStr, extractMpptState } from '../lib/util.js';
 import { upsertDailyEnergy, getAllDailyEnergy } from '../db.js';
@@ -110,7 +110,7 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
     if (consumedWh === null && yieldWh !== null && batterySoc !== null) {
         const socEntry = socStartOfDay.get(siteId);
         if (socEntry && socEntry.date === date && socEntry.soc !== null) {
-            const batteryChargeChangeWh = (batterySoc - socEntry.soc) * TRAILER_SPECS.battery.total_wh / 100;
+            const batteryChargeChangeWh = (batterySoc - socEntry.soc) * batteryFor(siteName).total_wh / 100;
             const estimated = yieldWh - batteryChargeChangeWh;
             if (estimated >= 0) {
                 consumedWh = Math.round(estimated);

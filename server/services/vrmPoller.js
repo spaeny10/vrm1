@@ -1,4 +1,4 @@
-import { VRM_USER_ID, TRAILER_SPECS, SITES_CACHE_TTL } from '../config.js';
+import { VRM_USER_ID, TRAILER_SPECS, SITES_CACHE_TTL, batteryFor } from '../config.js';
 import {
     snapshotCache, pepwaveCache, gpsCache, trailerJobSiteMap, dailyEnergy,
     socStartOfDay, dbAvailable, pgvectorAvailable, sitesCache, sitesCacheTime, setSitesCache, markVrmPollComplete,
@@ -96,7 +96,7 @@ export async function pollAllSites() {
                     const ownSoc = estimateSoc(
                         { voltage: batteryVoltage, powerW: battPower, chargeState: extractDiagValue(records, 'ScS') },
                         before?.soc_from === 'voltage' ? { soc: before.battery_soc, at: before.timestamp } : null,
-                        Date.now(), TRAILER_SPECS.battery.total_wh);
+                        Date.now(), batteryFor(site.name).total_wh);
 
                     const snapshot = {
                         site_id: site.idSite,

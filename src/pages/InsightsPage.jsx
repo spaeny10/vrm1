@@ -397,7 +397,7 @@ function TrendsTab({ theme }) {
 
             <div ref={intelRef} style={{ scrollMarginTop: 16 }}>
                 <Card title="Trailer solar and battery" meta={intel.length ? plural(intel.length, 'trailer') : null} flush
-                    foot={specs ? `Each trailer has ${fmtNum(specs.solar.total_watts)} W of solar and ${fmtNum(specs.battery.total_wh / 1000, 1)} kWh of battery. Solar score is yesterday's yield as a share of what the location and weather should have produced. Autonomy is how long the battery lasts with no sun at the current draw. A trailer with a full battery isn't counted as underperforming: its charger is just throttling.` : null}>
+                    foot={specs ? `Each trailer has ${fmtNum(specs.solar.total_watts)} W of solar and ${fmtNum(specs.battery.total_wh / 1000, 1)} kWh of battery${specs.battery.newer ? ` (${fmtNum(specs.battery.newer.total_wh / 1000, 1)} kWh on trailers ${specs.battery.newer.from_unit} and above)` : ''}. Solar score is yesterday's yield as a share of what the location and weather should have produced. Autonomy is how long the battery lasts with no sun at the current draw. A trailer with a full battery isn't counted as underperforming: its charger is just throttling.` : null}>
                     <div className="toolbar" style={{ padding: '14px 18px 0' }}>
                         <Chips value={intelFilter} onChange={setIntelFilter} options={[
                             { key: 'all', label: 'All', count: intel.length },

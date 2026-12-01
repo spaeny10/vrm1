@@ -87,8 +87,22 @@ export const DEFICIT_URGENT_BELOW_SOC = 80;
 // ============================================================
 export const TRAILER_SPECS = {
     solar: { panels: 3, panel_watts: 435, total_watts: 1305, system_efficiency: 0.70 },
-    battery: { chemistry: 'LiFePO4', count: 2, config: 'parallel', ah_per_battery: 230, voltage: 25.6, total_ah: 460, total_wh: 11776, min_soc_threshold: 20, usable_wh: 9421 },
+    battery: {
+        chemistry: 'LiFePO4', count: 2, config: 'parallel', ah_per_battery: 230, voltage: 25.6, total_ah: 460, total_wh: 11776, min_soc_threshold: 20, usable_wh: 9421,
+        // The newest build, trailers numbered 6000 and above: two 314 Ah packs (aokeepower AK24314, 8.038 kWh each)
+        newer: { from_unit: 6000, chemistry: 'LiFePO4', count: 2, config: 'parallel', ah_per_battery: 314, voltage: 25.6, total_ah: 628, total_wh: 16077, min_soc_threshold: 20, usable_wh: 12862 },
+    },
 };
+
+// The battery bank a trailer carries, going by its number ("Trailer 6012" -> the newer build)
+export function batteryFor(unitName) {
+    const numbers = String(unitName ?? '').match(/\d+/g);
+    const n = numbers ? Number(numbers[numbers.length - 1]) : NaN;
+    const newer = TRAILER_SPECS.battery.newer;
+    return n >= newer.from_unit ? newer : TRAILER_SPECS.battery;
+}
+// The same, in a sentence, for the assistant
+export const BATTERY_NOTE = `${TRAILER_SPECS.battery.count}x ${TRAILER_SPECS.battery.ah_per_battery}Ah ${TRAILER_SPECS.battery.voltage}V LiFePO4 batteries (${(TRAILER_SPECS.battery.total_wh / 1000).toFixed(1)} kWh); trailers numbered ${TRAILER_SPECS.battery.newer.from_unit} and above, the newest build, carry ${TRAILER_SPECS.battery.newer.count}x ${TRAILER_SPECS.battery.newer.ah_per_battery}Ah (${(TRAILER_SPECS.battery.newer.total_wh / 1000).toFixed(1)} kWh)`;
 
 // ============================================================
 // Solar Score Configuration defaults (overridable from Settings)

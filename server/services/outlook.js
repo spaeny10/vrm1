@@ -13,14 +13,15 @@ const toF = (c) => Math.round(c * 9 / 5 + 32);
 // Project each trailer's battery through tomorrow and the day after from the solar forecast
 // and its own average use, and return the ones heading under `watchBelow` percent.
 //   trailers: [{ key, unit, site_id, site, customer, soc, useWh, forecast: { dates, radiation, temp_min, temp_max } }]
-//   specs:    { total_watts, system_efficiency, total_wh }
+//   specs:    { total_watts, system_efficiency, total_wh }   (a trailer's own total_wh wins: banks differ by build)
 export function forecastWatch({ trailers = [], specs, watchBelow = 30, criticalBelow = 20 }) {
     const out = [];
     let unknown = 0;
     for (const t of trailers) {
         const fc = t.forecast;
         if (t.soc == null || !t.useWh || !fc?.dates || fc.dates.length < 2) { unknown++; continue; }
-        let stored = (t.soc / 100) * specs.total_wh;
+        const bank = t.total_wh ?? specs.total_wh;
+        let stored = (t.soc / 100) * bank;
         let low = t.soc, lowDay = null;
         const days = [], reasons = [];
         for (let i = 1; i < Math.min(3, fc.dates.length); i++) {
@@ -28,8 +29,8 @@ export function forecastWatch({ trailers = [], specs, watchBelow = 30, criticalB
             // A battery that never gets above freezing cannot take a charge that day
             const frozen = fc.temp_max?.[i] != null && fc.temp_max[i] <= 0;
             const yieldWh = frozen ? 0 : specs.total_watts * sunHours * specs.system_efficiency;
-            stored = Math.max(0, Math.min(specs.total_wh, stored + yieldWh - t.useWh));
-            const soc = Math.round((stored / specs.total_wh) * 100);
+            stored = Math.max(0, Math.min(bank, stored + yieldWh - t.useWh));
+            const soc = Math.round((stored / bank) * 100);
             days.push({ date: fc.dates[i], day: dayName(fc.dates[i]), soc, sun_hours: Math.round(sunHours * 10) / 10, low_f: fc.temp_min?.[i] != null ? toF(fc.temp_min[i]) : null });
             if (soc < low) { low = soc; lowDay = dayName(fc.dates[i]); }
             if (frozen) reasons.push(`below freezing all ${dayName(fc.dates[i])}, so no charging`);
