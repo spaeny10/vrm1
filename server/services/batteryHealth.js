@@ -62,6 +62,8 @@ export function batteryTrend(rows = [], today) {
     const recentAvg = mean(recent.map(d => d.peak));
     const lastFull = [...days].reverse().find(d => d.peak >= FULL_SOC)?.date ?? null;
     const low = days.reduce((a, d) => d.peak <= a.peak ? d : a);
+    // the week's best day before the latest one: what a fall is measured from
+    const high = recent.slice(0, -1).reduce((a, d) => d.peak >= a.peak ? d : a);
 
     let trend;
     if (fullDays === recent.length) trend = 'stable';
@@ -91,6 +93,7 @@ export function batteryTrend(rows = [], today) {
         latest_peak: { date: latest.date, soc: Math.round(latest.peak) },
         last_full: lastFull,
         low_point: { date: low.date, soc: Math.round(low.peak) },
+        recent_high: { date: high.date, soc: Math.round(high.peak) },
     };
 }
 
@@ -109,8 +112,9 @@ export function batteryTrendText(t) {
         const from = t.low_point.soc < t.latest_peak.soc - 5 ? `, up from a low of ${t.low_point.soc}% on ${shortDate(t.low_point.date)}` : '';
         return `Peak charge is climbing: ${t.latest_peak.soc}% on ${shortDate(t.latest_peak.date)}${from}.${t.latest_peak.soc >= FULL_SOC ? '' : ` ${lastFull}`}`;
     }
-    const rate = `Peak charge has been falling about ${Math.abs(t.avg_daily_change)}% a day over the last week, to ${t.latest_peak.soc}% on ${shortDate(t.latest_peak.date)}.`;
+    // said as two days anyone can find on the chart, not as a line
+    const rate = `Peak charge is down to ${t.latest_peak.soc}% on ${shortDate(t.latest_peak.date)} from ${t.recent_high.soc}% on ${shortDate(t.recent_high.date)}.`;
     return t.days_until_critical != null
-        ? `${rate} If that continues it reaches 20% in about ${t.days_until_critical} day${t.days_until_critical === 1 ? '' : 's'}.`
+        ? `${rate} If it keeps falling at the week's rate it reaches 20% in about ${t.days_until_critical} day${t.days_until_critical === 1 ? '' : 's'}.`
         : rate;
 }

@@ -26,7 +26,7 @@ test('the same trailer a week earlier, while it was falling: declining, with a d
     assert.equal(t.trend, 'declining');
     assert.equal(t.latest_peak.soc, 53);
     assert.ok(t.days_until_critical >= 3 && t.days_until_critical <= 8, `got ${t.days_until_critical}`);
-    assert.match(batteryTrendText(t), /^Peak charge has been falling about [\d.]+% a day over the last week, to 53% on Nov 25\. If that continues it reaches 20% in about \d days\.$/);
+    assert.match(batteryTrendText(t), /^Peak charge is down to 53% on Nov 25 from 90% on Nov 20, about [\d.]+% a day over the last week\. If that continues it reaches 20% in about \d days\.$/);
 });
 
 test('Trailer 558 in its first week: falling, about a week from 20%', () => {
@@ -59,6 +59,7 @@ test('falling, then one better day: declining still, but no date', () => {
     const t = batteryTrend(nov('24:100 25:95 26:88 27:80 28:70 29:60 30:66'), TODAY);
     assert.equal(t.trend, 'declining');
     assert.equal(t.days_until_critical, null);
+    assert.equal(batteryTrendText(t), 'Peak charge is down to 66% on Nov 30 from 100% on Nov 24, about 6.7% a day over the last week.');
 });
 
 test('a battery that fills every day is stable, and today so far is not counted', () => {
