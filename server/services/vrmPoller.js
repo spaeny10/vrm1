@@ -12,6 +12,7 @@ import { updateDailyEnergy } from './energy.js';
 import { estimateSoc } from './soc.js';
 import { readInstallation, shouldRead } from './vrmMeta.js';
 import { liveRecords, goneDevices, misreadSolar } from './diag.js';
+import { readableRecords, confirmVoltageCheck } from './voltageCheck.js';
 import { daysAgo } from '../lib/days.js';
 import { forgetMisreadSolar } from './solarRepair.js';
 import { vrmMeta } from '../state.js';
@@ -69,7 +70,10 @@ export async function pollAllSites() {
                     );
                     // Only what is current: VRM still lists devices that were unplugged or replaced, with their last values
                     const allRecords = diagRes?.records || [];
-                    const records = liveRecords(allRecords);
+                    // ...and a battery monitor the Cerbo itself has stopped using is not read either: the voltage is
+                    // then the Cerbo's own, and what only the monitor knows (current, its percentage) is unknown
+                    const readable = readableRecords(liveRecords(allRecords));
+                    const records = readable.records;
                     const gone = goneDevices(allRecords);
                     // Solar that was being read from a dead charger: the stored figures are blanked, once
                     const misread = misreadSolar(allRecords);
@@ -77,6 +81,10 @@ export async function pollAllSites() {
 
                     const yieldToday = extractDiagValue(records, 'YT');
                     const yieldYesterday = extractDiagValue(records, 'YY');
+                    const before = snapshotCache.get(site.idSite);
+                    const voltageCheck = confirmVoltageCheck(readable.check, before?.voltage_check);
+                    const monitorOut = voltageCheck?.issue === 'monitor_out';
+
                     const consumedAh = extractDiagValue(records, 'CE');
                     const batteryVoltage = extractDiagValue(records, 'V') ?? extractDiagValue(records, 'bv');
 
@@ -115,10 +123,12 @@ export async function pollAllSites() {
 
                     // The percentage: OMNI's own, from the pack voltage. The BMS's figure is kept beside it.
                     const reportedSoc = extractDiagValue(records, 'SOC') ?? extractDiagValue(records, 'bs');
-                    const before = snapshotCache.get(site.idSite);
+                    // With the monitor out nothing measures the battery's current. Solar is the most that can be going
+                    // in, so it bounds how fast the figure may rise. A figure worked out from the other voltage is not carried on.
+                    const sameSource = !!before && (before.voltage_check?.issue === 'monitor_out') === monitorOut;
                     const ownSoc = estimateSoc(
-                        { voltage: batteryVoltage, powerW: battPower, chargeState: extractDiagValue(records, 'ScS') },
-                        before?.soc_from === 'voltage' ? { soc: before.battery_soc, at: before.timestamp } : null,
+                        { voltage: batteryVoltage, powerW: monitorOut ? solarW : battPower, chargeState: extractDiagValue(records, 'ScS') },
+                        sameSource && before.soc_from === 'voltage' ? { soc: before.battery_soc, at: before.timestamp } : null,
                         Date.now(), batteryFor(site.name).total_wh);
 
                     const snapshot = {
@@ -152,6 +162,8 @@ export async function pollAllSites() {
                         time_to_go_min: timeToGoMin > 0 ? timeToGoMin : null,
                         // Devices VRM lists for this Cerbo that have stopped sending, with nothing in their place
                         devices_gone: gone.filter(g => !g.replaced && (g.device === 'Solar Charger' || g.device === 'Battery Monitor')),
+                        // The battery monitor and the solar charger disagree about the battery (services/voltageCheck.js)
+                        voltage_check: voltageCheck,
                     };
 
                     snapshotCache.set(site.idSite, snapshot);

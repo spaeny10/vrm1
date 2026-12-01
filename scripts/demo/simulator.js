@@ -47,12 +47,15 @@ app.get('/v2/installations/:id/diagnostics', (req, res) => {
             rec('Battery Monitor', 'BT', v.temp),
             rec('Battery Monitor', 'CE', v.consumedAh),
             rec('Solar Charger', 'ScW', v.solarW),
+            // the charger's own measurement of the battery: above the monitor's by what the cable loses while charging
+            rec('Solar Charger', 'ScV', Math.round((v.voltage + 0.02 * Math.max(v.current, 0)) * 100) / 100),
             rec('Solar Charger', 'YT', v.yieldToday),
             rec('Solar Charger', 'YY', v.yieldYesterday),
             rec('Solar Charger', 'MPPT', v.mppt),
             rec('Solar Charger', 'ScS', v.mppt),
             rec('Solar Charger', 'H19', v.lifetimeKwh),
             rec('System overview', 'Pc', v.load),
+            rec('System overview', 'bv', v.voltage),
             rec('Gateway', 'FW', 'v3.40'),
         ]
     // BV-104 had its solar charger replaced: VRM still lists the old one, first, with the last values it sent
@@ -65,7 +68,22 @@ app.get('/v2/installations/:id/diagnostics', (req, res) => {
     // BV-108's BMS dropped off the Cerbo five hours ago: its readings stopped, the charger still measures the battery
     if (t.unit === 'BV-108') {
         for (const r of records) if (r.Device === 'Battery Monitor') r.timestamp = v.ts - 5 * 3600
-        records.push(rec('System overview', 'bv', v.voltage))
+    }
+    // BV-113's battery monitor lost its link to the Cerbo: VRM goes on listing a full battery at rest,
+    // while the charger, and the Cerbo's own figure, measure the battery as it is
+    if (t.unit === 'BV-113') {
+        for (const r of records) {
+            if (r.Device === 'Battery Monitor') {
+                r.timestamp = v.ts - 27 * 60
+                if (r.code === 'V') r.rawValue = Math.round((v.voltage + 1.2) * 10) / 10
+                if (r.code === 'SOC') r.rawValue = 99
+                if (r.code === 'I' || r.code === 'P') r.rawValue = 0
+            }
+        }
+        // with no battery monitor to go by, the Cerbo's own battery voltage is the charger's
+        records.find(r => r.code === 'bv').rawValue = records.find(r => r.code === 'ScV').rawValue
+        // no load figure of its own on this one: what it uses has to come from the battery monitor
+        records.splice(records.findIndex(r => r.code === 'Pc'), 1)
     }
     res.json({ success: true, records })
 })

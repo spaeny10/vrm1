@@ -6,6 +6,7 @@ import {
 import { getSetting, getDailyEnergy, getMaintenanceStatsBySite } from '../db.js';
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './weather.js';
 import { addDays } from '../lib/days.js';
+import { voltageIssueText } from './voltageCheck.js';
 import { fmtTempF, hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer, findPepwaveByName, formatAge } from '../lib/util.js';
 
 // Refresh the per-trailer maintenance stats used by computeHealthGrade.
@@ -479,6 +480,8 @@ export function computeTechStatus(siteId, alertsMap) {
     }
 
     if (lostBattery) watchReasons.push(`Battery monitor stopped reporting to the Cerbo ${formatAge(lostBattery.hours_behind * 3600000)} ago; voltage is read from the solar charger`);
+    const voltageIssue = voltageIssueText(snapshot.voltage_check);
+    if (voltageIssue) watchReasons.push(voltageIssue);
 
     // SOC declining > 2%/day (but not yet critical-imminent)
     if (socTrend && socTrend.declining && socTrend.slopePerDay < -2) {

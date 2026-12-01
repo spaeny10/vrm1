@@ -1,4 +1,5 @@
-import { daysAgo } from '../lib/days.js';
+import { daysAgo, dayOf } from '../lib/days.js';
+import { batteryTrend, batteryTrendText } from '../services/batteryHealth.js';
 import { TRAILER_SPECS } from '../config.js';
 import { computeDailyMetrics, getAllDailyEnergy, getAnalyticsByJobSite, getAnalyticsByTrailer, getAnalyticsDateRange, getBatteryHistory, getFleetAnalyticsSummary, getJobSiteRankings, getPool } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
@@ -182,43 +183,10 @@ app.get('/api/analytics/trailer/:id/battery-health', async (req, res) => {
         const siteId = parseInt(req.params.id);
         const days = parseInt(req.query.days) || 30;
         const dataPoints = await getBatteryHistory(siteId, days);
-
-        if (dataPoints.length < 3) {
-            return res.json({ success: true, trend: 'insufficient_data', dataPoints });
-        }
-
-        // Linear regression on max_soc over time (peak daily SOC after charging = true capacity)
-        const n = dataPoints.length;
-        let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
-        for (let i = 0; i < n; i++) {
-            const y = dataPoints[i].max_soc ?? dataPoints[i].avg_soc ?? 0;
-            sumX += i;
-            sumY += y;
-            sumXY += i * y;
-            sumXX += i * i;
-        }
-        const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
-        const avgDailyChange = slope; // % per day
-
-        let trend = 'stable';
-        if (slope < -0.5) trend = 'declining';
-        else if (slope > 0.5) trend = 'improving';
-
-        let daysUntilCritical = null;
-        if (trend === 'declining') {
-            const currentSoc = dataPoints[n - 1].max_soc ?? dataPoints[n - 1].avg_soc ?? 50;
-            if (currentSoc > 20) {
-                daysUntilCritical = Math.round((currentSoc - 20) / Math.abs(slope));
-            }
-        }
-
-        res.json({
-            success: true,
-            trend,
-            avg_daily_change: Math.round(avgDailyChange * 100) / 100,
-            days_until_critical: daysUntilCritical,
-            data_points: dataPoints,
-        });
+        // The trend is judged on the last week of completed days (services/batteryHealth.js); the
+        // thirty days are the picture it is read against
+        const trend = batteryTrend(dataPoints, dayOf());
+        res.json({ success: true, ...trend, summary: batteryTrendText(trend), today: dayOf(), data_points: dataPoints });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

@@ -140,10 +140,12 @@ function Bar({ label, value, scale, tone }) {
     )
 }
 
+// How the last week's daily peaks read (the server judges it: services/batteryHealth.js)
 const TREND = {
     improving: { tone: 'ok', label: 'Improving' },
     stable: { tone: 'plain', label: 'Stable' },
     declining: { tone: 'warn', label: 'Declining' },
+    below_full: { tone: 'plain', label: 'Below full' },
 }
 
 function BatteryHealthCard({ siteId }) {
@@ -155,14 +157,12 @@ function BatteryHealthCard({ siteId }) {
 
     return (
         <Card title="Battery health" meta="Daily peak and low charge, 30 days" actions={t && <Badge tone={t.tone}>{t.label}</Badge>}>
-            {loading && !data ? <Loading /> : !t || pts.length < 3 ? (
+            {loading && !data ? <Loading /> : pts.length < 3 ? (
                 <Empty compact title="Not enough history yet">The trend appears after three days of data.</Empty>
             ) : (
                 <div className="stack" style={{ gap: 12 }}>
                     <div className="muted" style={{ fontSize: 13 }}>
-                        Peak charge is {data.trend === 'stable' ? 'holding steady' : data.trend === 'improving' ? 'rising' : 'falling'}
-                        {data.avg_daily_change != null && ` (${data.avg_daily_change > 0 ? '+' : ''}${data.avg_daily_change}% a day)`}.
-                        {data.days_until_critical != null && ` At this rate it drops to 20% in about ${data.days_until_critical} days.`}
+                        {t && data.summary ? data.summary : 'Too few readings in the last week to say which way it is going.'}
                     </div>
                     <div style={{ height: 180 }}>
                         <Line

@@ -1,5 +1,6 @@
 import { pool } from './core.js';
 import { withOwnSoc } from '../services/soc.js';
+import { daysAgo } from '../lib/days.js';
 
 export async function insertSnapshot(snapshot) {
     if (!pool) return;
@@ -144,7 +145,7 @@ export async function getPepwaveDailyUsage(deviceName, days = 30) {
 
 export async function getBatteryHistory(siteId, days = 30) {
     if (!pool) return [];
-    const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+    const cutoff = daysAgo(days);
     const result = await pool.query(
         `SELECT date, min_soc, avg_soc, max_soc, avg_voltage, solar_yield_kwh
          FROM analytics_daily_metrics

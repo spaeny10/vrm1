@@ -2,6 +2,7 @@ import { SITES_CACHE_TTL, VRM_USER_ID } from '../config.js';
 import { getHistory } from '../db.js';
 import { vrmFetch } from '../services/vrmClient.js';
 import { liveRecords, goneDevices } from '../services/diag.js';
+import { readableRecords } from '../services/voltageCheck.js';
 import { requireRole } from '../middleware/auth.js';
 import { lastVrmPoll } from '../services/vrmPoller.js';
 import { dbAvailable, pepwaveCache, setSitesCache, sitesCache, sitesCacheTime } from '../state.js';
@@ -55,7 +56,8 @@ app.get('/api/sites/:id/diagnostics', async (req, res) => {
         const data = await vrmFetch(`/installations/${req.params.id}/diagnostics?count=200`);
         // Only current readings, as the poller reads them (?raw=1: everything VRM lists, for checking)
         if (req.query.raw || !Array.isArray(data?.records)) return res.json(data);
-        res.json({ ...data, records: liveRecords(data.records), devices_gone: goneDevices(data.records) });
+        // ...and nothing from a battery monitor the Cerbo itself has stopped using (services/voltageCheck.js)
+        res.json({ ...data, records: readableRecords(liveRecords(data.records)).records, devices_gone: goneDevices(data.records) });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

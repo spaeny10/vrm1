@@ -6,6 +6,8 @@ import { FLEET_TZ } from '../lib/days.js';
 import { aiLimiter, requireRole } from '../middleware/auth.js';
 import { computeAlerts } from '../services/alerts.js';
 import { computeTrailerIntelligence } from '../services/intelligence.js';
+import { voltageIssueText } from '../services/voltageCheck.js';
+import { batteryTrend as readBatteryTrend, batteryTrendText } from '../services/batteryHealth.js';
 import { buildTrailerBoard } from '../services/board.js';
 import { dailyEnergy, dbAvailable, dbPool, gpsCache, pepwaveCache, pgvectorAvailable, snapshotCache } from '../state.js';
 import { getCachedWeather } from '../services/weather.js';
@@ -314,20 +316,9 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
         if (dbAvailable) {
             try {
                 const dataPoints = await getBatteryHistory(siteId, 30);
-                if (dataPoints.length >= 3) {
-                    const n = dataPoints.length;
-                    let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
-                    for (let i = 0; i < n; i++) {
-                        const y = dataPoints[i].min_soc ?? dataPoints[i].avg_soc ?? 0;
-                        sumX += i; sumY += y; sumXY += i * y; sumXX += i * i;
-                    }
-                    const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
-                    batteryTrend = {
-                        direction: slope < -0.5 ? 'declining' : slope > 0.5 ? 'improving' : 'stable',
-                        daily_change_pct: Math.round(slope * 100) / 100,
-                        data_points: n,
-                    };
-                }
+                // The same reading of it the trailer's page shows (services/batteryHealth.js)
+                const t = readBatteryTrend(dataPoints, todayStr());
+                if (t.trend !== 'insufficient_data') batteryTrend = t;
             } catch { }
         }
 
@@ -377,6 +368,7 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
             ...(snapshot.lifetime_yield_kwh != null ? [`Lifetime Yield: ${snapshot.lifetime_yield_kwh} kWh`] : []),
             ...(snapshot.battery_soc_reported != null && snapshot.soc_from === 'voltage' ? [`The BMS's own percentage: ${snapshot.battery_soc_reported}% (not relied on: the SOC above is worked out from voltage)`] : []),
             ...((snapshot.devices_gone || []).map(g => `NOT REPORTING to the Cerbo for ${g.hours_behind} hours: ${g.device}. Its last values are not shown.`)),
+            ...(voltageIssueText(snapshot.voltage_check) ? [`SENSORS DISAGREE: ${voltageIssueText(snapshot.voltage_check)}.`] : []),
             '',
             '=== COMPUTED INTELLIGENCE ===',
             `Yesterday's Solar Score: ${fmt(intel.solar.score, '%')} (${intel.solar.score_label ?? 'N/A'}) — completed day, location+weather adjusted`,
@@ -395,9 +387,11 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
         ];
 
         if (batteryTrend) {
-            ctx.push('', '=== BATTERY HEALTH TREND (30 days) ===');
-            ctx.push(`Direction: ${batteryTrend.direction}`);
-            ctx.push(`Daily SOC change: ${batteryTrend.daily_change_pct}%/day`);
+            ctx.push('', '=== DAILY PEAK CHARGE (last 7 completed days) ===');
+            ctx.push(`Direction: ${batteryTrend.trend.replace('_', ' ')}`);
+            ctx.push(batteryTrendText(batteryTrend));
+            ctx.push(`Reached full (95% or more) on ${batteryTrend.full_days} of ${batteryTrend.recent_days} days. Average peak ${batteryTrend.recent_peak_avg}%${batteryTrend.earlier_peak_avg != null ? `, against ${batteryTrend.earlier_peak_avg}% in the three weeks before` : ''}.`);
+            if (batteryTrend.days_until_critical == null) ctx.push('No date for reaching 20% is supported by these days: do not give one.');
         }
 
         if (alerts.length > 0) {
