@@ -51,6 +51,13 @@ export const geofenceAlerts = new Map();
 // each VRM poll; feeds the Health Grade maintenance component
 export const maintStatsCache = new Map();
 
+// Fleet rules a person can change in Settings, overwritten in place from settings at startup.
+//   cerbo_silent: what a trailer is when its Cerbo has stopped reporting but its router is online.
+//     'ignore'  a known nuisance (the Cerbo's Wi-Fi link), not a fault: the trailer is not flagged
+//     'flag'    needs attention, as any other fault
+export const fleetRules = { cerbo_silent: 'ignore' };
+export const FLEET_RULE_CHOICES = { cerbo_silent: ['ignore', 'flag'] };
+
 // Solar score config: defaults, overwritten in place from settings at startup
 export const solarScoreConfig = { ...SOLAR_SCORE_DEFAULTS };
 

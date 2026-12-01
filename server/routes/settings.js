@@ -1,7 +1,7 @@
 import { SOLAR_SCORE_DEFAULTS } from '../config.js';
-import { getDbStats, getRetentionDays, pruneOldData, setRetentionDays, setSetting } from '../db.js';
+import { getDbStats, getRetentionDays, pruneOldData, setRetentionDays, setSetting, insertAuditLog } from '../db.js';
 import { requireRole } from '../middleware/auth.js';
-import { dbAvailable, snapshotCache, solarScoreConfig } from '../state.js';
+import { dbAvailable, snapshotCache, solarScoreConfig, fleetRules, FLEET_RULE_CHOICES } from '../state.js';
 
 export function registerSettingsRoutes(app) {
 
@@ -23,6 +23,7 @@ app.get('/api/settings', async (req, res) => {
             snapshot_count: stats.count,
             db_status: 'connected',
             solar_score_config: { ...solarScoreConfig },
+            fleet_rules: { ...fleetRules },
         });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -50,6 +51,27 @@ app.put('/api/settings/solar-score', requireRole('admin'), async (req, res) => {
             solarScoreConfig[key] = val;
         }
         res.json({ success: true, solar_score_config: { ...solarScoreConfig } });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// Fleet rules: how the fleet board treats certain conditions. Takes effect at once, everywhere.
+app.put('/api/settings/fleet-rules', requireRole('admin'), async (req, res) => {
+    try {
+        if (!dbAvailable) return res.json({ success: false, error: 'Database not connected' });
+        const changed = {};
+        for (const [key, choices] of Object.entries(FLEET_RULE_CHOICES)) {
+            if (req.body?.[key] === undefined) continue;
+            if (!choices.includes(req.body[key])) return res.status(400).json({ error: `Invalid value for ${key}` });
+            if (fleetRules[key] !== req.body[key]) changed[key] = { before: fleetRules[key], after: req.body[key] };
+        }
+        for (const [key, c] of Object.entries(changed)) {
+            await setSetting(`rule_${key}`, c.after);
+            fleetRules[key] = c.after;
+        }
+        if (Object.keys(changed).length) insertAuditLog('settings', null, 'fleet_rules_changed', changed, req.user?.display_name || req.user?.username || 'someone').catch(() => { });
+        res.json({ success: true, fleet_rules: { ...fleetRules } });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

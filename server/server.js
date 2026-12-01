@@ -80,7 +80,7 @@ import { vrmFetch, extractDiagValue, extractVrmTimestamp } from './services/vrmC
 import { getIc2Token, ic2Fetch, extractCellularInfo, extractWanInterfaces } from './services/ic2Client.js';
 import { hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer } from './lib/util.js';
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './services/weather.js';
-import { loadSolarScoreConfig, computeTrailerIntelligence, computeHealthGrade, computeTechStatus, computeSocTrend } from './services/intelligence.js';
+import { loadSolarScoreConfig, loadFleetRules, computeTrailerIntelligence, computeHealthGrade, computeTechStatus, computeSocTrend } from './services/intelligence.js';
 import { updateDailyEnergy, seedDailyEnergyFromDb } from './services/energy.js';
 import { refreshTrailerJobSiteMap, computeAlerts, isRealDeficit, persistAlertHistory } from './services/alerts.js';
 import { checkGeofences, detectGpsChanges } from './services/geofence.js';
@@ -368,6 +368,7 @@ async function start() {
     // Load configurable settings
     if (dbAvailable) {
         await loadSolarScoreConfig();
+        await loadFleetRules();
     }
 
     // Seed daily energy from DB before polling starts

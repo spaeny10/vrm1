@@ -54,7 +54,7 @@ function assess(u, alertsMap, live, lastSeen, warming) {
     if (!u.snap && !u.router) return { health: 'unknown', diagnosis: "No Cerbo or router linked — can't be monitored", yard: null };
     if (!live) {
         const s = silentTelemetryStatus(u.snap, u.router);
-        return { health: s.status, diagnosis: s.reason, yard: null };
+        return { health: s.status, diagnosis: s.reason, yard: null, cerbo_silent: !!s.cerbo_silent };
     }
     const ts = computeTechStatus(u.site_id, alertsMap) || {};
     return { health: ts.status || 'good', diagnosis: ts.reason || null, yard: null };
@@ -74,7 +74,7 @@ export async function buildTrailerBoard() {
         const { snap, router: pw, rental, site } = u;
         const live = hasVrmData(snap);
         const lastSeen = lastSeenFor(snap, pw);
-        const { health, diagnosis, yard } = assess(u, alertsMap, live, lastSeen, roster.warming);
+        const { health, diagnosis, yard, cerbo_silent } = assess(u, alertsMap, live, lastSeen, roster.warming);
         const customerId = rental?.company_id || site?.company_id || null;
         const customer = customerId ? companyById.get(customerId) : null;
         const energyToday = u.site_id != null ? (dailyEnergy.get(u.site_id) || {})[today] : null;
@@ -93,6 +93,8 @@ export async function buildTrailerBoard() {
             odoo_vehicle_id: u.trailer?.odoo_vehicle_id ?? null,
             health,
             diagnosis,
+            // Not flagged, but its Cerbo is not reporting: the router says it is up, power can't be seen
+            cerbo_silent: !!cerbo_silent,
             in_service: u.in_service,
             not_deployed: !u.in_service,
             placement: u.placement,

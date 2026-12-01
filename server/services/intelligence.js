@@ -1,7 +1,7 @@
 import { TRAILER_SPECS, batteryFor, SOLAR_SCORE_DEFAULTS, VRM_STALE_MS, CERBO_SILENT_ATTENTION_MS, DEFICIT_URGENT_BELOW_SOC } from '../config.js';
 import {
     snapshotCache, pepwaveCache, dailyEnergy, gpsCache, trailerJobSiteMap,
-    socStartOfDay, solarScoreConfig, dbAvailable, geofenceAlerts, maintStatsCache,
+    socStartOfDay, solarScoreConfig, dbAvailable, geofenceAlerts, maintStatsCache, fleetRules, FLEET_RULE_CHOICES,
 } from '../state.js';
 import { getSetting, getDailyEnergy, getMaintenanceStatsBySite } from '../db.js';
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './weather.js';
@@ -23,6 +23,18 @@ export async function refreshMaintStatsCache() {
         }
     } catch (err) {
         console.error('  Maintenance stats cache refresh failed:', err.message);
+    }
+}
+
+export async function loadFleetRules() {
+    if (!dbAvailable) return;
+    try {
+        for (const [key, choices] of Object.entries(FLEET_RULE_CHOICES)) {
+            const val = await getSetting(`rule_${key}`, null);
+            if (choices.includes(val)) fleetRules[key] = val;
+        }
+    } catch (err) {
+        console.log('Fleet rules: using defaults', err.message);
     }
 }
 
@@ -366,8 +378,14 @@ export function silentTelemetryStatus(snapshot, pw, now = Date.now()) {
     if (!pw.online) {
         return { status: 'offline', reason: 'No data from trailer — router and Cerbo silent' };
     }
+    // The Cerbo's own link is a known nuisance on this fleet. With the router online the trailer has
+    // power and a connection, so unless the rule says otherwise it is not a fault: just a trailer
+    // whose battery and solar can't be seen.
+    const quiet = fleetRules.cerbo_silent === 'ignore';
     if (!lastTs) {
-        return { status: 'attention', reason: 'Router online, but the Cerbo has never reported to VRM' };
+        return quiet
+            ? { status: 'good', reason: 'Router online. The Cerbo has never reported, so power is not monitored', cerbo_silent: true }
+            : { status: 'attention', reason: 'Router online, but the Cerbo has never reported to VRM' };
     }
     const age = now - lastTs;
     if (age <= VRM_STALE_MS) {
@@ -376,6 +394,11 @@ export function silentTelemetryStatus(snapshot, pw, now = Date.now()) {
     }
     const lastSoc = snapshot.battery_soc;
     const lowSoc = lastSoc != null && lastSoc < 20;
+    // One exception even when silent Cerbos are not flagged: it went quiet in the last two days with the
+    // battery nearly empty. That is a trailer that may be about to go dark, not a Wi-Fi quirk.
+    if (quiet && !(lowSoc && age < 48 * 3600 * 1000)) {
+        return { status: 'good', reason: `Router online. Cerbo silent ${formatAge(age)}, so power is not monitored`, cerbo_silent: true };
+    }
     const reasons = [`Cerbo silent ${formatAge(age)} — router online, check Cerbo link`];
     if (lowSoc) reasons.push(`last SOC ${Math.round(lastSoc)}%`);
     const status = (age >= CERBO_SILENT_ATTENTION_MS || lowSoc) ? 'attention' : 'watch';

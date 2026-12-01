@@ -21,8 +21,11 @@ const HEALTH_CHIPS = [
     { key: 'watch', label: 'Watch', dot: 'warn' },
     { key: 'unknown', label: 'Not monitored', dot: 'warn', hideEmpty: true },
     { key: 'good', label: 'Healthy', dot: 'ok' },
+    { key: 'cerbo_silent', label: 'Cerbo silent', dot: 'off', hideEmpty: true },
     { key: 'inactive', label: 'Not in service', dot: 'off' },
 ]
+// A trailer that is up (router online) but whose Cerbo is not reporting is listed on its own, not under Healthy
+const bucketOf = (r) => (r.cerbo_silent && r.health === 'good' ? 'cerbo_silent' : r.health)
 
 const ASSET_CHIPS = [
     { key: 'all', label: 'All' },
@@ -67,7 +70,7 @@ export default function TrailersPage() {
 
     const counts = useMemo(() => {
         const c = { all: rows.length }
-        for (const r of rows) c[r.health] = (c[r.health] || 0) + 1
+        for (const r of rows) c[bucketOf(r)] = (c[bucketOf(r)] || 0) + 1
         for (const [key, test] of Object.entries(FLEET_FILTERS)) c[key] = rows.filter(test).length
         return c
     }, [rows])
@@ -76,7 +79,7 @@ export default function TrailersPage() {
         const term = q.trim().toLowerCase()
         return rows.filter(r => {
             if (filter !== 'all') {
-                if (isTech && r.health !== filter) return false
+                if (isTech && bucketOf(r) !== filter) return false
                 if (!isTech && FLEET_FILTERS[filter] && !FLEET_FILTERS[filter](r)) return false
             }
             if (!term) return true
@@ -93,7 +96,7 @@ export default function TrailersPage() {
         { key: 'unit', label: 'Trailer', sort: r => r.unit, render: r => <span className="primary">{r.unit}</span> },
         {
             key: 'health', label: 'Health', sort: r => HEALTH_SORT.indexOf(r.health),
-            render: r => <div><HealthBadge health={r.health} /><RequestBadge request={r.request} link />{r.diagnosis && r.health !== 'good' && <div className="sub" style={{ marginTop: 4, maxWidth: 360, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
+            render: r => <div>{r.cerbo_silent && r.health === 'good' ? <Badge tone="off" dot>Cerbo silent</Badge> : <HealthBadge health={r.health} />}<RequestBadge request={r.request} link />{r.diagnosis && (r.health !== 'good' || r.cerbo_silent) && <div className="sub" style={{ marginTop: 4, maxWidth: 360, whiteSpace: 'normal' }}>{r.diagnosis}</div>}</div>
         },
         { key: 'soc', label: 'Battery', sort: r => r.soc, render: r => <Soc value={r.soc} /> },
         {

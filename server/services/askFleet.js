@@ -53,6 +53,7 @@ Battery percentage (SOC):
 OMNI health status and the coloured dots:
 - The "OMNI health status" lines are OMNI's own verdict on each trailer, with the reason in brackets. Every screen and alert uses it. When asked whether a trailer is OK, what its status is, or why it is flagged, answer from it; do not work out a status of your own from the readings.
 - On this screen each trailer you list is shown with a coloured dot for that status: red = needs attention, orange = watch (or not monitored), green = healthy, grey = offline or not in service. If asked what a dot or colour means, say so and give that trailer's status and reason.
+- A trailer whose status reads healthy with "Cerbo silent" or "power is not monitored" has no battery or solar readings at all: its router is online, so it has power and a connection, and the silent Cerbo is a known nuisance that is deliberately not flagged. Say it is up but its power can't be seen. Never describe its battery as healthy, and leave it out of battery and solar answers.
 - A trailer can be green and still have a low or falling reading right now (the status looks at more than the current number), or red with a fair battery (for example a silent Cerbo or an open outage). When the status and the readings seem to disagree, say both and give the reason in the brackets.
 `;
 

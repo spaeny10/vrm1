@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { DndContext, DragOverlay, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from '@dnd-kit/core'
 import { useApiPolling } from '../hooks/useApiPolling'
 import {
-    apiGet, apiPut, changePassword, fetchSettings, updateSettings, purgeData, updateSolarScoreSettings,
+    apiGet, apiPut, changePassword, fetchSettings, updateSettings, purgeData, updateSolarScoreSettings, updateFleetRules,
     fetchJobSites, fetchBoardTrailers, reclusterJobSites, assignTrailer,
     fetchUsers, createUserAccount, updateUserAccount, deleteUserAccount, resetUserPassword,
     fetchCustomerSiteAccess, updateCustomerSiteAccess,
@@ -852,6 +852,21 @@ function FleetRulesTab() {
         setSavingScore(false)
     }
 
+    const rules = data?.fleet_rules || null
+    const [savingRule, setSavingRule] = useState(false)
+    const setRule = async (patch, done) => {
+        setSavingRule(true)
+        try {
+            const res = await updateFleetRules(patch)
+            if (res.success === false) throw new Error(res.error || 'Not saved')
+            toast.success(done)
+            refetch()
+        } catch (err) {
+            toast.error(err.message)
+        }
+        setSavingRule(false)
+    }
+
     const [retention, setRetention] = useState(null)
     const shownRetention = retention ?? data?.retention_days ?? 90
     const [savingRet, setSavingRet] = useState(false)
@@ -925,6 +940,25 @@ function FleetRulesTab() {
                 )}
             </Card>
 
+            <div className="stack">
+            <Card title="Silent Cerbo"
+                foot="Applies to a trailer whose Cerbo has stopped reporting while its router is still online. It has power and a connection; only its battery and solar readings are missing. A trailer whose router is offline too is always shown as offline.">
+                {!rules ? <Loading /> : (
+                    <div style={{ display: 'grid', gap: 10 }}>
+                        {[
+                            ['ignore', 'Don’t flag it', 'Listed under “Cerbo silent” on the Trailers page. Not counted as needing attention, in alerts or in the digest.'],
+                            ['flag', 'Flag it as needing attention', 'Watch for the first two hours, then needs attention, like any other fault.'],
+                        ].map(([value, label, hint]) => (
+                            <label key={value} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+                                <input type="radio" name="cerbo_silent" checked={rules.cerbo_silent === value} disabled={savingRule}
+                                    onChange={() => setRule({ cerbo_silent: value }, value === 'ignore' ? 'Silent Cerbos are no longer flagged' : 'Silent Cerbos are flagged again')} style={{ marginTop: 3 }} />
+                                <span><span style={{ fontWeight: 550 }}>{label}</span><span className="faint" style={{ display: 'block', fontSize: 12.5 }}>{hint}</span></span>
+                            </label>
+                        ))}
+                        <p className="faint" style={{ fontSize: 12.5 }}>One case is flagged either way: a Cerbo that went quiet in the last two days with the battery under 20%.</p>
+                    </div>
+                )}
+            </Card>
             <Card title="Data retention">
                 <div style={{ display: 'grid', gap: 16 }}>
                     <KV items={[
@@ -946,6 +980,7 @@ function FleetRulesTab() {
                     </div>
                 </div>
             </Card>
+            </div>
 
             {confirmPurge && (
                 <ConfirmModal title="Purge old data" confirmLabel="Purge now" danger busy={purging} onConfirm={purge} onClose={() => setConfirmPurge(false)}>

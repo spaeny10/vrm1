@@ -47,7 +47,8 @@ mock.module('../db.js', {
 });
 mock.module('./alerts.js', { namedExports: { computeAlerts: () => [] } });
 
-const { snapshotCache, pepwaveCache, markVrmPollComplete } = await import('../state.js');
+const { snapshotCache, pepwaveCache, markVrmPollComplete, fleetRules } = await import('../state.js');
+fleetRules.cerbo_silent = 'flag';      // these tests describe a silent Cerbo as a fault; the default is tested at the end
 const { buildTrailerBoard, summarize } = await import('./board.js');
 const { getRoster } = await import('./roster.js');
 const { silentTelemetryStatus, computeTechStatus } = await import('./intelligence.js');
@@ -207,4 +208,36 @@ test('a long deficit streak on a full battery is watch, not attention', () => {
     assert.match(full.reason, /Using more power than solar provides: 6 days running, but the battery is holding at 85%/);
     snapshotCache.set(840840, snap(840840, 'Trailer 840', 5 * 60 * 1000, 60));
     assert.equal(computeTechStatus(840840, { 840840: 6 }).status, 'attention');
+});
+
+test('by default a silent Cerbo with the router online is not flagged: the trailer is up, its power is just not seen', async () => {
+    fleetRules.cerbo_silent = 'ignore';
+    try {
+        const s = silentTelemetryStatus(snap(1, 'x', 5 * 24 * HOUR), { online: true });
+        assert.equal(s.status, 'good');
+        assert.equal(s.cerbo_silent, true);
+        assert.match(s.reason, /Cerbo silent 5d, so power is not monitored/);
+        // never reported at all, router online: the same
+        assert.equal(silentTelemetryStatus({ site_id: 2, site_name: 'y' }, { online: true }).status, 'good');
+        // the router is down too: that is a trailer that has gone dark, whatever the rule
+        assert.equal(silentTelemetryStatus(snap(1, 'x', 5 * 24 * HOUR), { online: false }).status, 'offline');
+        // it went quiet yesterday with the battery nearly empty: still flagged
+        const low = silentTelemetryStatus(snap(1, 'x', 20 * HOUR, 8), { online: true });
+        assert.equal(low.status, 'attention');
+        assert.ok(!low.cerbo_silent);
+        // ...but a low figure from months ago says nothing about today
+        assert.equal(silentTelemetryStatus(snap(1, 'x', 90 * 24 * HOUR, 8), { online: true }).status, 'good');
+
+        const quiet = await buildTrailerBoard();
+        const r619 = quiet.find(r => r.unit === 'Trailer 619');
+        assert.equal(r619.health, 'good');
+        assert.equal(r619.cerbo_silent, true);
+        assert.equal(r619.soc, null);                                   // no battery figure is made up for it
+        const live = quiet.find(r => r.unit === 'Trailer 572');
+        assert.equal(live.health, 'good');
+        assert.equal(live.cerbo_silent, false);
+        assert.equal(quiet.find(r => r.unit === 'Trailer 548').health, 'offline');
+    } finally {
+        fleetRules.cerbo_silent = 'flag';
+    }
 });
