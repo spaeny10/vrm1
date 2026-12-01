@@ -34,7 +34,7 @@ const HELP = {
     duplicate_plate: 'Two Odoo vehicles resolve to the same unit number, so neither can be matched. Fix the plates in Odoo.',
     unparseable_plate: 'The Odoo plate is not in the usual “year-unit” form (for example 24-504), so the trailer can’t be matched. Fix the plate in Odoo.',
 }
-const PLACEMENT = { on_rent: 'On rent', customer_site: 'At a customer site, no rental', yard: 'In the yard', shop: 'In the shop', unplaced: 'No location', retired: 'Retired' }
+const PLACEMENT = { on_rent: 'On rent', customer_site: 'At a customer site, no rental', unknown: 'On no site, away from the yard', yard: 'In the yard', shop: 'In the shop', unplaced: 'No location', retired: 'Retired' }
 const RENTAL = { reserved: 'reserved', delivered: 'delivered, not billing yet', billing: 'billing', called_off: 'called off', awaiting_pickup: 'awaiting pickup' }
 const RUN = { ok: ['ok', 'Complete'], partial: ['warn', 'Partly failed'], failed: ['crit', 'Failed'], held: ['warn', 'Held back'] }
 

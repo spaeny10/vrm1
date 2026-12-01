@@ -158,3 +158,25 @@ test('a customer entered in OMNI before Odoo was connected is found by name', ()
     assert.equal(companyFor({ customer_id: 12, customer_name: 'ACME CONSTRUCTION, INC.' }, [acme, linked]).id, 3);
     assert.equal(companyFor({ customer_id: 12, customer_name: 'Nobody Known' }, [acme, linked]), null);
 });
+
+test('a subscription does not take over a site its trailers have left', () => {
+    // Trailer 505 moved from the El Dorado refinery to Koch's winter festival downtown; OMNI still had it on the refinery site
+    n = 0;
+    const refinery = site(84, 'Butler County, Kansas', 37.788, -96.880);
+    const koch = [sub(7468, 'SO07468', 'Somewhere Winter 2026 | The Wave', 700, 'Koch security', 2)];
+    const t505 = row('Trailer 505', refinery, { latitude: 37.690, longitude: -97.331 });
+    const plan = planSiteSetup({ subs: koch, groups: [{ trailers: [confirmed(t505, 7468)] }], rows: [t505], sites: [HQ, refinery], companies: [] });
+    assert.deepEqual([plan.sites[0].action, plan.sites[0].site_id, plan.sites[0].latitude], ['create', null, 37.69]);
+    assert.deepEqual(plan.retire.map(s => s.name), ['Butler County, Kansas']);
+    // ...but a site already matched to the subscription by name keeps it: only the pin was wrong
+    const named = { ...refinery, odoo_order_name: 'SO07468' };
+    const again = planSiteSetup({ subs: koch, groups: [{ trailers: [confirmed(t505, 7468)] }], rows: [t505], sites: [HQ, named], companies: [] });
+    assert.deepEqual([again.sites[0].action, again.sites[0].site_id, again.sites[0].pin_moved], ['reuse', 84, true]);
+});
+
+test('the yard gets a pin from the trailers standing in it', () => {
+    const { plan } = fleet();
+    assert.deepEqual(plan.hq_point, { latitude: 37.679, longitude: -97.03 });
+    const pinned = planSiteSetup({ subs: [], groups: [], rows: [], sites: [{ ...HQ, latitude: 37.679, longitude: -97.03 }], companies: [] });
+    assert.equal(pinned.hq_point, null);
+});

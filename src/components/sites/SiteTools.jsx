@@ -52,7 +52,7 @@ export function SiteUnknownCard({ sites, canEdit, onMoved }) {
     const shown = showAll ? trailers : trailers.slice(0, 12)
     return (
         <Card title="Site Unknown" meta={plural(trailers.length, 'trailer')} flush
-            foot="These trailers are on no site. Nothing places them automatically: put each on the site it is working, or in the yard. A trailer here with no rental is not monitored.">
+            foot="These trailers are on no site. Nothing places them automatically: put each on the site it is working, or in the yard. One that is on rent, or was last seen away from the yard, is still monitored.">
             <div className="list">
                 {shown.map(t => (
                     <div key={t.key} className="list-row" style={{ alignItems: 'center' }}>

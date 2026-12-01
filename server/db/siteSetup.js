@@ -91,6 +91,7 @@ export async function createSiteForSubscription({ name, address, latitude, longi
 // The one-time setup, all or nothing. plan: planSiteSetup(). Returns what was done, with the
 // before and after of everything it touched for the audit log.
 export async function applySiteSetup(plan, { actor, hqId, setting }) {
+    const hqPoint = plan.hq_point || null;
     if (!pool) return null;
     const client = await pool.connect();
     const log = [];
@@ -148,6 +149,9 @@ export async function applySiteSetup(plan, { actor, hqId, setting }) {
             }
         }
 
+        if (hqPoint && hqId != null) {
+            await client.query(`UPDATE job_sites SET latitude = $2, longitude = $3, updated_at = $4 WHERE id = $1 AND latitude IS NULL`, [hqId, hqPoint.latitude, hqPoint.longitude, now]);
+        }
         if (plan.retire.length) {
             done.sites_archived = (await client.query(`UPDATE job_sites SET status = 'archived', updated_at = $2 WHERE id = ANY($1::int[]) AND is_headquarters IS NOT TRUE`, [plan.retire.map(s => s.site_id), now])).rowCount;
         }

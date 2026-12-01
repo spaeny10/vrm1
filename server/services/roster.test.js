@@ -223,3 +223,27 @@ test('a missing headquarters site is reported once', () => {
     });
     assert.equal(issuesOf(res, 'no_hq').length, 1);
 });
+
+test('on no site: watched while it is away from the yard, quiet in it, and off its site stays off', () => {
+    const yard = { id: 1, name: 'Big View HQ', is_headquarters: true, latitude: 37.679, longitude: -97.030 };
+    const job = { id: 7, name: 'Lo Hi Denver', is_headquarters: false };
+    const fleetOf = (assignments, rentals = []) => resolveFleet({
+        registry: [trailer(1, 'Trailer 633', 900633), trailer(2, 'Trailer 5019', 905019), trailer(3, 'Trailer 580', 900580, { status: 'on_rent' })],
+        snapshots: [snap(900633, 'Trailer 633'), snap(905019, 'Trailer 5019'), snap(900580, 'Trailer 580')],
+        assignments, rentals, jobSites: [yard, job],
+    });
+    const res = fleetOf([
+        { site_id: 900633, job_site_id: null, manual_override: true, latitude: 36.237, longitude: -115.231 },     // Las Vegas, nobody has said which job
+        { site_id: 905019, job_site_id: null, manual_override: true, latitude: 37.679, longitude: -97.030 },      // standing in the yard
+        { site_id: 900580, job_site_id: null, manual_override: true, latitude: 33.778, longitude: -112.123 },
+    ], [{ id: 5, trailer_id: 3, job_site_id: 7, status: 'billing' }]);
+    const by = (name) => unitNamed(res, name)[0];
+    assert.deepEqual([by('Trailer 633').placement, by('Trailer 633').in_service, by('Trailer 633').site], ['unknown', true, null]);
+    assert.deepEqual([by('Trailer 5019').placement, by('Trailer 5019').in_service], ['unplaced', false]);
+    // a person took it off its site: its rental naming a site does not put it back
+    assert.deepEqual([by('Trailer 580').placement, by('Trailer 580').in_service, by('Trailer 580').site], ['on_rent', true, null]);
+    assert.match(issuesOf(res, 'unplaced').find(i => i.unit === 'Trailer 633').detail, /Site Unknown.*away from the yard/);
+    // one nobody has placed either way is shown where its rental says it is going
+    const fresh = fleetOf([{ site_id: 900580, job_site_id: null, manual_override: false, latitude: 33.778, longitude: -112.123 }], [{ id: 5, trailer_id: 3, job_site_id: 7, status: 'billing' }]);
+    assert.equal(unitNamed(fresh, 'Trailer 580')[0].site.name, 'Lo Hi Denver');
+});

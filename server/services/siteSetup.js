@@ -110,6 +110,9 @@ export function planSiteSetup({ subs = [], groups = [], rows = [], sites = [], c
 
     // The existing site each subscription takes over (it keeps the site's notes, contacts and requests):
     // the one most of its trailers are on now. A site goes to the subscription with the most trailers there.
+    // A trailer only speaks for a site it is actually at: one last seen somewhere else has left it, and
+    // the job it is on now should not inherit another job's history. (Unless the site was already
+    // matched to this subscription by name: then only its pin was wrong.)
     const members = new Map(orders.map(o => [o.order_id, []]));
     for (const t of trailers) if (t.to === 'site') members.get(t.order_id).push(t);
     const already = new Map(siteOrders.filter(x => siteById.has(x.job_site_id)).map(x => [x.odoo_order_id, x.job_site_id]));
@@ -120,6 +123,8 @@ export function planSiteSetup({ subs = [], groups = [], rows = [], sites = [], c
         for (const t of members.get(o.order_id)) {
             const s = t.from ? siteById.get(t.from.id) : null;
             if (!s || s.is_headquarters || atYard(s)) continue;       // the yard under another name is not a job
+            const named = String(s.odoo_order_name || '').split(/[,\s]+/).includes(o.order_name);
+            if (!named && t.latitude != null && hasGps(s) && km(t.latitude, t.longitude, Number(s.latitude), Number(s.longitude)) > NEAR_KM) continue;
             count.set(s.id, (count.get(s.id) || 0) + 1);
         }
         for (const [siteId, n] of count) claims.push({ order_id: o.order_id, site_id: siteId, n });
@@ -177,6 +182,9 @@ export function planSiteSetup({ subs = [], groups = [], rows = [], sites = [], c
     const placed = trailers.filter(t => t.to === 'site');
     return {
         sites: outSites, trailers, retire,
+        // The yard's pin, when the HQ site has none: where its trailers report from. With it OMNI can tell
+        // a trailer on no site that is out in the field from one standing in the yard.
+        hq_point: hq && !hasGps(hq) && hqPoint ? { latitude: round5(hqPoint.latitude), longitude: round5(hqPoint.longitude) } : null,
         summary: {
             subscriptions: orders.length,
             sites_create: outSites.filter(s => s.action === 'create').length,

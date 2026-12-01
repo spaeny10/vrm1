@@ -13,6 +13,7 @@
 // modules that only know a VRM site id (alerts, action queue).
 // ============================================================
 import { normalizeUnitName, parseDeviceTime } from '../lib/util.js';
+import { km, NEAR_KM } from './siteSetup.js';
 import { getTrailers, getTrailerAssignments, getJobSites, getRentals, getRentalCountsByTrailer } from '../db.js';
 import { snapshotCache, pepwaveCache, vrmPollCount, lastIc2Poll } from '../state.js';
 import { IC2_CLIENT_ID, IC2_CLIENT_SECRET } from '../config.js';
@@ -225,6 +226,8 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
     const rentalByTrailer = new Map();
     for (const r of rentals) if (!rentalByTrailer.has(r.trailer_id)) rentalByTrailer.set(r.trailer_id, r);
     const hasHq = jobSites.some(s => s.is_headquarters);
+    // Where the yard is, once its pin is known
+    const yard = jobSites.find(s => s.is_headquarters && s.latitude != null && s.longitude != null) || null;
 
     const units = [];
     for (const g of groups.values()) {
@@ -281,6 +284,9 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
         else if (retired) { inService = false; placement = 'retired'; }
         else if (shop) { inService = false; placement = 'shop'; }
         else if (site && !site.is_headquarters) { inService = true; placement = 'customer_site'; }
+        // On no site (Site Unknown) but last seen away from the yard: it is out somewhere and nobody has
+        // said where. It stays watched until a person places it.
+        else if (!site && yard && withGps && km(Number(withGps.latitude), Number(withGps.longitude), Number(yard.latitude), Number(yard.longitude)) > NEAR_KM) { inService = true; placement = 'unknown'; }
         else { inService = false; placement = site ? 'yard' : 'unplaced'; }
 
         // Assignment rows left behind on ids this trailer no longer reports under
@@ -305,6 +311,13 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
         }
         // No rental and no site: we assume the yard, and say so, because a trailer
         // that is really out with a customer would otherwise go unwatched
+        if (placement === 'unknown') {
+            issues.push({
+                type: 'unplaced', unit, trailer_id: trailer?.id ?? null, site_id: siteId, minor: true,
+                detail: `"${unit}" is on no site (Site Unknown) and was last seen away from the yard. It is still monitored.`,
+                fix: 'Put it on its site from the Sites page.',
+            });
+        }
         if (placement === 'unplaced' && (v || r)) {
             issues.push({
                 type: 'unplaced', unit, trailer_id: trailer?.id ?? null, site_id: siteId, minor: true,
