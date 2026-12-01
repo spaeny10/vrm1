@@ -383,7 +383,7 @@ async function start() {
         // that change re-cuts the last two weeks: solar, consumption and the battery's day.
         let recut = false;
         try {
-            recut = (await getSetting('daily_days_local_v1', 'no')) !== 'yes';
+            recut = (await getSetting('daily_days_local_v2', 'no')) !== 'yes';
             if (recut) console.log(`  Days now run on the fleet's clock: ${await dropFutureDays()} part-day rows dated ahead of today dropped`);
         } catch (err) {
             console.error('  Could not prepare the move to local days:', err.message);
@@ -409,7 +409,7 @@ async function start() {
         if (recut) {
             try {
                 const n = await recomputeDailyBattery(14);
-                await setSetting('daily_days_local_v1', 'yes');
+                await setSetting('daily_days_local_v2', 'yes');
                 console.log(`  Battery start, end and peak of each day re-read on the fleet's clock: ${n} trailer-days`);
             } catch (err) {
                 console.error('  Daily battery re-read failed:', err.message);

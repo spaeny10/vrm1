@@ -5,6 +5,7 @@ import {
 } from '../state.js';
 import { getSetting, getDailyEnergy, getMaintenanceStatsBySite } from '../db.js';
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './weather.js';
+import { addDays } from '../lib/days.js';
 import { fmtTempF, hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer, findPepwaveByName, formatAge } from '../lib/util.js';
 
 // Refresh the per-trailer maintenance stats used by computeHealthGrade.
@@ -396,9 +397,9 @@ export function silentTelemetryStatus(snapshot, pw, now = Date.now()) {
         return { status: 'attention', reason: 'Cerbo reporting, but no battery or solar data' };
     }
     const lastSoc = snapshot.battery_soc;
-    const lowSoc = lastSoc != null && lastSoc < 20;
+    const lowSoc = lastSoc != null && lastSoc <= 30;
     // One exception even when silent Cerbos are not flagged: it went quiet in the last two days with the
-    // battery nearly empty. That is a trailer that may be about to go dark, not a Wi-Fi quirk.
+    // battery low (30% or under). That is a trailer that may be about to go dark, not a Wi-Fi quirk.
     if (quiet && !(lowSoc && age < 48 * 3600 * 1000)) {
         return { status: 'good', reason: `Router online. Cerbo silent ${formatAge(age)}, so power is not monitored`, cerbo_silent: true };
     }
@@ -499,28 +500,33 @@ export function computeSocTrend(siteId) {
     const siteEnergy = dailyEnergy.get(siteId);
     if (!siteEnergy) return null;
 
-    // Compare like with like: end-of-day SOC across completed days. (Mixing
-    // a morning reading with a live one turns normal overnight drain into a
-    // false "declining" trend.) Need three days to call it a trend.
+    // Compare like with like: where the battery stood at the end of each of the last five completed days
+    // (midnight on the fleet's clock). Mixing a morning reading with a live one turns normal overnight
+    // drain into a false "declining" trend. Three days are needed to call it a trend, and each is placed
+    // on its real date: a trailer that reports only some days does not get its gaps squeezed out.
     const today = todayStr();
-    const points = Object.entries(siteEnergy)
-        .filter(([d, v]) => d < today && v && v.battery_soc_eod != null)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .slice(-4)
-        .map(([, v]) => Number(v.battery_soc_eod));
-
-    if (points.length < 3) return null;
+    const from = addDays(today, -5);
+    const days = Object.entries(siteEnergy)
+        .filter(([d, v]) => d < today && d >= from && v && v.battery_soc_eod != null)
+        .sort(([a], [b]) => a.localeCompare(b));
+    if (days.length < 3) return null;
+    const pts = days.map(([d, v]) => ({ x: (Date.parse(d) - Date.parse(from)) / 86400000, y: Number(v.battery_soc_eod) }));
 
     // Least-squares slope (SOC % per day)
-    const n = points.length;
-    const xMean = (n - 1) / 2;
-    const yMean = points.reduce((s, y) => s + y, 0) / n;
+    const n = pts.length;
+    const xMean = pts.reduce((s, p) => s + p.x, 0) / n;
+    const yMean = pts.reduce((s, p) => s + p.y, 0) / n;
     let num = 0, den = 0;
-    points.forEach((y, x) => { num += (x - xMean) * (y - yMean); den += (x - xMean) ** 2; });
+    for (const p of pts) { num += (p.x - xMean) * (p.y - yMean); den += (p.x - xMean) ** 2; }
     const slopePerDay = den ? num / den : 0;
 
-    const currentSoc = snapshotCache.get(siteId)?.battery_soc ?? points[n - 1];
-    const declining = slopePerDay < -3;  // >3 %/day sustained, not noise
+    // A battery that filled up is not draining, whatever its midnight readings did. The percentage is
+    // worked out from voltage, and overnight a few hundredths of a volt move it by ten points.
+    const filled = (d) => !!d && (d.reached_float === true || (d.battery_soc_peak != null && d.battery_soc_peak >= 95));
+    const refilled = filled(siteEnergy[today]) || filled(days[n - 1][1]);
+
+    const currentSoc = snapshotCache.get(siteId)?.battery_soc ?? pts[n - 1].y;
+    const declining = slopePerDay < -3 && !refilled;  // >3 %/day sustained, not noise
 
     let daysUntilCritical = null;
     if (declining && currentSoc > 20) {

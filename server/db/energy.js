@@ -155,19 +155,23 @@ export async function recomputeDailyBattery(days = 14, { now = Date.now() } = {}
                FROM site_snapshots ss
               WHERE ss.timestamp >= $1
          ), d AS (
-             SELECT site_id, date, MAX(soc) AS peak,
+             SELECT site_id, date, MAX(soc) AS peak, COUNT(*) AS n, MAX(ts) AS last_ts,
                     (ARRAY_AGG(soc ORDER BY ts DESC) FILTER (WHERE soc IS NOT NULL))[1] AS eod,
                     (ARRAY_AGG(soc ORDER BY ts) FILTER (WHERE soc IS NOT NULL))[1] AS sod,
                     COALESCE(BOOL_OR(charge_state ~ '^(5|6)([.]0+)?$'), false) AS floated
                FROM s GROUP BY 1, 2
-             HAVING COUNT(*) >= 48        -- enough readings to speak for the day
          )
          UPDATE daily_energy_summary e
-            SET battery_soc_eod = COALESCE(d.eod, e.battery_soc_eod), battery_soc_peak = d.peak,
-                soc_start_of_day = COALESCE(d.sod, e.soc_start_of_day), reached_float = d.floated
+            -- where the day ended is only known if there was a reading in its last two hours (today is
+            -- still running). A figure left from the old cut is not comparable, so it is blanked.
+            SET battery_soc_eod = CASE WHEN d.date = $4::date OR d.last_ts >= extract(epoch from ((d.date + 1)::timestamp AT TIME ZONE $2::text)) * 1000 - 7200000 THEN d.eod END,
+                -- the peak and the start need enough readings to speak for the day; float seen once is float
+                battery_soc_peak = CASE WHEN d.n >= 48 THEN d.peak END,
+                soc_start_of_day = CASE WHEN d.n >= 48 THEN COALESCE(d.sod, e.soc_start_of_day) ELSE e.soc_start_of_day END,
+                reached_float = CASE WHEN d.floated THEN true WHEN d.n >= 48 THEN false END
            FROM d
           WHERE e.site_id = d.site_id AND e.date = d.date AND d.date >= $3::date`,
-        [dayStart(firstDay), FLEET_TZ, firstDay]
+        [dayStart(firstDay), FLEET_TZ, firstDay, dayOf(now)]
     );
     return r.rowCount;
 }

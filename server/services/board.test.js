@@ -283,3 +283,25 @@ test('a camera gone from the router makes the trailer need attention; a silent C
         routerClients.clear();
     }
 });
+
+test('a battery that filled up is not called draining, whatever its midnight readings did', async () => {
+    const { dailyEnergy } = await import('../state.js');
+    const { computeSocTrend } = await import('./intelligence.js');
+    const { daysAgo } = await import('../lib/days.js');
+    const day = (n, eod, extra = {}) => [daysAgo(n), { battery_soc_eod: eod, ...extra }];
+    // Trailer 559: reaches float every day; its midnight voltage wanders across the flat part of the curve
+    dailyEnergy.set(559, Object.fromEntries([day(4, 93), day(3, 86), day(2, 76), day(1, 70, { reached_float: true, battery_soc_peak: 100 })]));
+    assert.equal(computeSocTrend(559).declining, false);
+    // Trailer 5016: never fills, and ends each day lower
+    dailyEnergy.set(5016, Object.fromEntries([day(4, 70), day(3, 64), day(2, 58), day(1, 52, { reached_float: false, battery_soc_peak: 66 })]));
+    const t = computeSocTrend(5016);
+    assert.equal(t.declining, true);
+    assert.equal(Math.round(t.slopePerDay), -6);
+    // Days it did not report are not squeezed out: 30 points over six days is 5 a day, and the oldest is too old to use
+    dailyEnergy.set(571, Object.fromEntries([day(7, 93), day(3, 76), day(2, 76), day(1, 76)]));
+    assert.equal(computeSocTrend(571).declining, false);
+    // Two days are not a trend
+    dailyEnergy.set(600, Object.fromEntries([day(2, 80), day(1, 60)]));
+    assert.equal(computeSocTrend(600), null);
+    for (const id of [559, 5016, 571, 600]) dailyEnergy.delete(id);
+});
