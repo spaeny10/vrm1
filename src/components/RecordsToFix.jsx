@@ -10,6 +10,7 @@ const TITLES = {
     duplicate_router: 'Two routers',
     same_name: 'Two trailers share a name',
     link_mismatch: 'Names don’t match',
+    cerbo_elsewhere: 'Cerbo is on another trailer',
     unplaced: 'No site or rental',
     shop_by_name: 'Out of service by name only',
     no_hq: 'No headquarters site',

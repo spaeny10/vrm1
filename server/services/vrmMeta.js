@@ -27,6 +27,8 @@ export function readInstallation(site) {
     return {
         site_id: site.idSite,
         name: site.name || null,
+        // the Cerbo's own network address: how it can be recognised on a router's client list
+        identifier: site.identifier ? String(site.identifier).toLowerCase() : null,
         last_data_at: site.last_timestamp ? Number(site.last_timestamp) * 1000 : null,
         timezone: site.timezone || null,
         utc_offset_hours: Number.isFinite(Number(site.timezone_offset)) && site.timezone_offset != null ? Number(site.timezone_offset) / 3600 : null,

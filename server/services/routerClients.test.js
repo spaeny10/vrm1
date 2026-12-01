@@ -1,7 +1,7 @@
 // What is plugged into each router: which client is what, and what a router's list says about its trailer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyClient, standardCameras, groupClients, mergePoll, summarizeRouter, trackShortfall, cerboLinkNote, CAMERA_GRACE_MS } from './routerClients.js';
+import { classifyClient, standardCameras, groupClients, mergePoll, summarizeRouter, trackShortfall, cerboLinkNote, cerbosOnOtherRouters, CAMERA_GRACE_MS } from './routerClients.js';
 
 const MIN = 60 * 1000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const T0 = Date.parse('2026-12-01T12:00:00Z');
@@ -148,4 +148,29 @@ test('devices gone a month are forgotten, and a week-old peak no longer sets the
     const s = summarizeRouter(entry, { unit: 'RK211-204', now: T0 + 31 * DAY });
     assert.equal(s.cameras.expected, 2);
     assert.equal(s.cameras.missing, 0);
+});
+
+test('a Cerbo recorded on one trailer and plugged into another\'s router is found by its address', () => {
+    const NOW = 1796147604793;
+    const cerbo = (mac, last_seen = NOW) => ({ mac, kind: 'cerbo', connection: 'ethernet', last_seen, first_seen: last_seen });
+    const entry = (name, ...clients) => ({ name, at: NOW, clients: new Map(clients.map(c => [c.mac, c])) });
+    const entries = new Map([
+        [14, entry('Trailer 507', cerbo('C0:61:9A:BA:D0:02'), { mac: 'AA:BB:CC:00:00:01', kind: 'camera', last_seen: NOW })],
+        [126, entry('Trailer 607')],
+        [200, entry('Trailer 516N', cerbo('C0:61:9A:BA:CA:59'))],
+        [16, entry('Trailer 516')],
+        [30, entry('Trailer 601', cerbo('C0:61:9A:00:06:01'))],
+    ]);
+    const ids = { 905706: 'c0619abad002', 900516: 'c0619abaca59', 900601: 'c0619a000601', 900550: 'c0619a000550' };
+    const units = [
+        { unit: 'Trailer 507', site_id: -14, router_id: 14 }, { unit: 'Trailer 607', site_id: 905706, router_id: 126 },
+        { unit: 'Trailer 516', site_id: 900516, router_id: 16 }, { unit: 'Trailer 516N', site_id: -200, router_id: 200 },
+        { unit: 'Trailer 601', site_id: 900601, router_id: 30 },        // on its own router
+        { unit: 'Trailer 550', site_id: 900550, router_id: 31 },        // on Wi-Fi: its address is not on any list
+    ];
+    const found = cerbosOnOtherRouters(units, (id) => ids[id], entries, NOW);
+    assert.deepEqual(found.map(x => [x.unit, x.on_unit]), [['Trailer 607', 'Trailer 507'], ['Trailer 516', 'Trailer 516N']]);
+    // a sighting more than a day old proves nothing about now
+    assert.equal(cerbosOnOtherRouters(units, (id) => ids[id], new Map([[14, entry('Trailer 507', cerbo('C0:61:9A:BA:D0:02', NOW - 2 * 86400000))]]), NOW).length, 0);
+    assert.equal(cerbosOnOtherRouters().length, 0);
 });

@@ -31,7 +31,7 @@ test('an installation is read into when it last sent data, its clock, its firmwa
 
 test('the plain list (no optional fields) still reads, with nothing known', () => {
     const m = readInstallation({ idSite: 7, name: 'Trailer 7' });
-    assert.deepEqual(m, { site_id: 7, name: 'Trailer 7', last_data_at: null, timezone: null, utc_offset_hours: null, firmware: null, alarms: [] });
+    assert.deepEqual(m, { site_id: 7, name: 'Trailer 7', identifier: null, last_data_at: null, timezone: null, utc_offset_hours: null, firmware: null, alarms: [] });
     assert.equal(readInstallation(null), null);
     assert.equal(readInstallation({ name: 'no id' }), null);
     assert.equal(readInstallation(site({ timezone_offset: -21600 })).utc_offset_hours, -6);

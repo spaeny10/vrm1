@@ -2,6 +2,8 @@ import { buildTrailerBoard, buildSiteBoard, summarize } from '../services/board.
 import { getRoster } from '../services/roster.js';
 import { getTicketRefs } from '../db.js';
 import { openRequestFor } from '../services/autoRequests.js';
+import { cerbosOnOtherRouters } from '../services/routerClients.js';
+import { routerClients, vrmMeta } from '../state.js';
 
 export function registerBoardRoutes(app) {
 
@@ -18,7 +20,16 @@ app.get('/api/board/trailers', async (req, res) => {
             type: 'cerbo_clock', unit: r.unit, site_id: r.site_id, minor: true, detail: r.cerbo.clock.detail,
             fix: 'Set the time zone on the Cerbo (Settings, Date & Time). VRM follows the Cerbo, and its daily charts for this trailer use that clock.',
         }));
-        res.json({ success: true, trailers: rows, summary: summarize(rows), issues: [...getRoster().issues, ...clocks], warming: getRoster().warming });
+        // A Cerbo recorded on one trailer and seen plugged into another's router: the wrong trailer's power figures
+        const elsewhere = cerbosOnOtherRouters(
+            getRoster().units.map(u => ({ unit: u.unit, site_id: u.site_id, router_id: u.router?.id ?? null })),
+            (id) => vrmMeta.get(id)?.identifier, routerClients,
+        ).map(x => ({
+            type: 'cerbo_elsewhere', unit: x.unit, site_id: x.site_id,
+            detail: `The Cerbo recorded on "${x.unit}" is plugged into ${x.on_unit ? `the router of "${x.on_unit}"` : 'another trailer\'s router'}. The battery and solar shown for "${x.unit}" belong to that trailer.`,
+            fix: 'On the Trailers page, give each of the two trailers its own Telemetry (the Cerbo goes with the router it is plugged into), or correct the names in VRM and InControl.',
+        }));
+        res.json({ success: true, trailers: rows, summary: summarize(rows), issues: [...getRoster().issues, ...elsewhere, ...clocks], warming: getRoster().warming });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

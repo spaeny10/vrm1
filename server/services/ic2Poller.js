@@ -8,7 +8,7 @@ import { ic2Fetch, extractCellularInfo, extractWanInterfaces } from './ic2Client
 import { insertPepwaveSnapshot, upsertTrailerAssignment, linkIc2Device, updateTrailerGps, getPool, relinkSyntheticSite } from '../db.js';
 import { normalizeUnitName } from '../lib/util.js';
 import { snapshotCache } from '../state.js';
-import { rosterEntry, rosterEntryForRouter } from './roster.js';
+import { rosterEntry, rosterEntryForRouter, routerLinkTarget } from './roster.js';
 import { pollRouterClients } from './routerClients.js';
 import * as clientsDb from '../db/routerClients.js';
 import { checkGeofences, detectGpsChanges } from './geofence.js';
@@ -33,6 +33,14 @@ export function resolveIc2DeviceToSiteId(dev, vrmSites) {
             if (entry && !entry.primary && Number(entry.key) > 0) {
                 siteId = Number(entry.key);
                 ic2DeviceIdToSiteId.set(dev.id, siteId);
+            }
+            // ...and stay with this router's own trailer if the roster has the installation on another one
+            const target = routerLinkTarget(siteId, dev.id);
+            if (target !== siteId) {
+                console.log(`  IC2 link: ${dev.name} is no longer tied to VRM installation ${siteId}, which the roster has on another trailer`);
+                siteId = target;
+                ic2DeviceIdToSiteId.set(dev.id, siteId);
+                if (siteId < 0) return { siteId, siteName: dev.name };
             }
             const vrmSite = vrmSites.find(s => s.idSite === siteId);
             return { siteId, siteName: vrmSite?.name || dev.name };

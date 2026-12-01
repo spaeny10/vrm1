@@ -8,7 +8,7 @@ mock.module('../db.js', {
         getRentals: async () => [], getRentalCountsByTrailer: async () => new Map(),
     },
 });
-const { resolveFleet, setRoster, isMonitored, isCurrentIdentity } = await import('./roster.js');
+const { resolveFleet, setRoster, isMonitored, isCurrentIdentity, routerLinkTarget } = await import('./roster.js');
 
 const DAY = 86400000;
 const now = Date.now();
@@ -246,4 +246,32 @@ test('on no site: watched while it is away from the yard, quiet in it, and off i
     // one nobody has placed either way is shown where its rental says it is going
     const fresh = fleetOf([{ site_id: 900580, job_site_id: null, manual_override: false, latitude: 33.778, longitude: -112.123 }], [{ id: 5, trailer_id: 3, job_site_id: 7, status: 'billing' }]);
     assert.equal(unitNamed(fresh, 'Trailer 580')[0].site.name, 'Lo Hi Denver');
+});
+
+test('a router whose stored link points at another trailer\'s Cerbo keeps its position to itself', () => {
+    // Production, Dec 1: the registry had Cerbo 905706 (named "Trailer 507" in VRM, and plugged into
+    // 507's router) on "Trailer 607". Both routers wrote their position to that one record.
+    const wrong = resolveFleet({
+        registry: [trailer(60, 'Trailer 507', -14, { ic2_device_id: 14 }), trailer(66, 'Trailer 607', 905706, { ic2_device_id: 126 })],
+        snapshots: [snap(905706, 'Trailer 507')], routers: [router(14, 'Trailer 507'), router(126, 'Trailer 607')],
+        assignments: [{ site_id: 905706, job_site_id: 7, ic2_device_id: 14, latitude: 37.71, longitude: -97.39 }], jobSites: SITES,
+    });
+    assert.equal(issuesOf(wrong, 'link_mismatch').length, 1);
+    setRoster(wrong);
+    assert.equal(routerLinkTarget(905706, 126), 905706);       // as recorded, 607's router goes with the Cerbo
+    assert.equal(routerLinkTarget(905706, 14), -14);           // 507's router no longer writes over it
+
+    // With the registry put right, each router is with its own trailer
+    const right = resolveFleet({
+        registry: [trailer(60, 'Trailer 507', 905706, { ic2_device_id: 14 }), trailer(66, 'Trailer 607', -126, { ic2_device_id: 126 })],
+        snapshots: [snap(905706, 'Trailer 507')], routers: [router(14, 'Trailer 507'), router(126, 'Trailer 607')],
+        assignments: [{ site_id: 905706, job_site_id: 7, ic2_device_id: 126, latitude: 39.757, longitude: -105.017 }], jobSites: SITES,
+    });
+    assert.equal(issuesOf(right, 'link_mismatch').length, 0);
+    assert.deepEqual(unitNamed(right, 'Trailer 507').map(u => [u.site_id, u.router.id]), [[905706, 14]]);
+    assert.deepEqual(unitNamed(right, 'Trailer 607').map(u => [u.site_id, u.router.id]), [[-126, 126]]);
+    setRoster(right);
+    assert.equal(routerLinkTarget(905706, 126), -126);         // the stale link is dropped
+    assert.equal(routerLinkTarget(905706, 14), 905706);
+    assert.equal(routerLinkTarget(123456, 999), 123456);       // nothing known: left alone
 });

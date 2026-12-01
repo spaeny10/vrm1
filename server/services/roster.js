@@ -396,6 +396,16 @@ export function setRoster(result) {
 
 export const getRoster = () => current;
 
+// Where a router's position belongs. A router's stored link to a VRM installation goes stale when the
+// Cerbo is moved to another trailer or the link was made by mistake: both routers then write their
+// position to the one record (Trailer 507 and 607 did, so 607 jumped between Denver and Wichita and
+// 507 had no position at all). When the roster has the router on a different trailer than that
+// installation, the position goes with the router's own trailer.
+export function routerLinkTarget(siteId, routerId) {
+    const there = current.bySiteId.get(siteId), mine = current.byRouterId.get(routerId);
+    return there && mine && there.key !== mine.key ? (mine.site_id ?? -routerId) : siteId;
+}
+
 // Should this telemetry id raise alerts? Unknown ids fail open: a trailer we
 // can't place is alerted on rather than silently dropped.
 export function isMonitored(siteId) {

@@ -107,6 +107,33 @@ export function summarizeRouter(entry, { unit = null, now = Date.now() } = {}) {
     return { listed: fresh, cameras, cerbo, clients: all.filter(active).length };
 }
 
+// Cerbos recorded on one trailer and plugged into another's router.
+// A Cerbo's VRM identifier is its network address, so a Cerbo on a router's client list can be told
+// apart from every other. When that address is on the router of a different trailer than the one the
+// Cerbo is recorded on, the record is wrong: that trailer's page is showing another trailer's battery
+// and solar. (Only a Cerbo on a cable shows this address; one on Wi-Fi uses another and is not judged.)
+//   units:   [{ unit, site_id, router_id }]      idOf: (siteId) => identifier | null
+//   entries: Map(routerId -> entry) as kept by mergePoll
+// Returns [{ unit, site_id, router_id, on_unit }]
+const hex = (v) => String(v || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
+export function cerbosOnOtherRouters(units = [], idOf = () => null, entries = new Map(), now = Date.now()) {
+    const where = new Map();        // address -> { router_id, last_seen }: the router it was on most recently
+    for (const [routerId, e] of entries) for (const c of (e?.clients || new Map()).values()) {
+        if (c.kind !== 'cerbo' || !c.mac || now - c.last_seen > DAY) continue;
+        const was = where.get(hex(c.mac));
+        if (!was || c.last_seen > was.last_seen) where.set(hex(c.mac), { router_id: routerId, last_seen: c.last_seen });
+    }
+    const unitByRouter = new Map(units.filter(u => u.router_id != null).map(u => [u.router_id, u.unit]));
+    const out = [];
+    for (const u of units) {
+        const mac = u.site_id > 0 ? hex(idOf(u.site_id)) : '';
+        const at = mac ? where.get(mac) : null;
+        if (!at || at.router_id === u.router_id) continue;
+        out.push({ unit: u.unit, site_id: u.site_id, router_id: at.router_id, on_unit: unitByRouter.get(at.router_id) || entries.get(at.router_id)?.name || null });
+    }
+    return out;
+}
+
 // In words, for a trailer whose Cerbo has gone quiet while the router is up
 export function cerboLinkNote(cerbo, listed, now = Date.now()) {
     if (!listed) return null;
