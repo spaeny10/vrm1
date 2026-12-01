@@ -35,6 +35,16 @@ export async function refreshTrailerJobSiteMap() {
 // gone dark has a bigger problem than its energy balance, which the
 // board reports as offline. Pass { all: true } to see every installation.
 // ============================================================
+// How far a day's consumption ran ahead of its solar, in Wh, or 0 when it did not. Both figures are
+// measured to a few percent (the solar counter moves in steps; the load is added up from readings
+// minutes apart), so a gap inside that is not a shortfall: it has to pass 150 Wh and a tenth of the
+// day's use.
+export function shortOfSolar(day) {
+    if (!day || day.yield_wh == null || day.consumed_wh == null) return 0;
+    const gap = day.consumed_wh - day.yield_wh;
+    return gap > Math.max(150, 0.1 * day.consumed_wh) ? gap : 0;
+}
+
 export function computeAlerts({ all = false } = {}) {
     const alerts = [];
     const today = todayStr();
@@ -53,10 +63,8 @@ export function computeAlerts({ all = false } = {}) {
 
         // Count consecutive real deficit days (idle-throttled breaks streak)
         for (const date of dates) {
-            const { yield_wh, consumed_wh } = days[date];
-
-            if (yield_wh !== null && consumed_wh !== null && yield_wh < consumed_wh) {
-                const deficitWh = consumed_wh - yield_wh;
+            const deficitWh = shortOfSolar(days[date]);
+            if (deficitWh > 0) {
                 const classification = isRealDeficit(days[date], deficitWh);
 
                 if (classification.real) {
@@ -77,8 +85,8 @@ export function computeAlerts({ all = false } = {}) {
                 const date = dates[i];
                 const day = days[date];
 
-                if (day.yield_wh !== null && day.consumed_wh !== null && day.yield_wh < day.consumed_wh) {
-                    const deficitWh = day.consumed_wh - day.yield_wh;
+                const deficitWh = shortOfSolar(day);
+                if (deficitWh > 0) {
                     const classification = isRealDeficit(day, deficitWh);
 
                     allDeficitDays.push({

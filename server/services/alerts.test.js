@@ -84,3 +84,13 @@ test('a superseded VRM installation never raises an alert', () => {
     });
     assert.equal(alerts.length, 0);
 });
+
+test('a gap between solar and use that is inside the error of the two figures is not a shortfall', async () => {
+    const { shortOfSolar } = await import('./alerts.js');
+    assert.equal(shortOfSolar({ yield_wh: 2230, consumed_wh: 2262 }), 0);       // Trailer 625: 1% apart
+    assert.equal(shortOfSolar({ yield_wh: 2240, consumed_wh: 2440 }), 0);       // 8% apart
+    assert.equal(shortOfSolar({ yield_wh: 830, consumed_wh: 1355 }), 525);      // Trailer 5014: a real one
+    assert.equal(shortOfSolar({ yield_wh: 0, consumed_wh: 120 }), 0);           // a few minutes into the day
+    assert.equal(shortOfSolar({ yield_wh: null, consumed_wh: 1400 }), 0);       // solar not known that day
+    assert.equal(shortOfSolar({ yield_wh: 2500, consumed_wh: 2000 }), 0);
+});
