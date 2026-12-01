@@ -1,6 +1,6 @@
 import { getPepwaveDailyUsage, getPepwaveHistory } from '../db.js';
 import { dbAvailable, lastIc2Poll, offlineTimestamps, pepwaveCache, routerClients } from '../state.js';
-import { summarizeRouter } from '../services/routerClients.js';
+import { summarizeRouter, clientsStatus } from '../services/routerClients.js';
 import { rosterEntryForRouter } from '../services/roster.js';
 import { parseDeviceTime } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
@@ -39,6 +39,8 @@ app.get('/api/fleet/network', (req, res) => {
 // what the client list looks like on this fleet. ?inactive=1 includes clients no longer connected.
 app.get('/api/debug/ic2-clients', requireRole('admin'), async (req, res) => {
     try {
+        // ?status=1: how the last poll, save and start-up reload of the client list went
+        if (req.query.status) return res.json({ ...clientsStatus, remembered_routers: routerClients.size, with_shortfall: [...routerClients.values()].filter(e => e.short_since).length });
         const data = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/client${req.query.inactive ? '?show_inactive=true' : ''}`);
         res.json(data);
     } catch (err) {

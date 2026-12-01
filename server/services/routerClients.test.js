@@ -48,6 +48,11 @@ test('only connected clients are taken from InControl’s list, grouped by route
     assert.equal(g.size, 2);
     assert.equal(g.get(61).clients.length, 2);
     assert.equal(g.get(61).name, 'Trailer 585');
+    // one device listed twice on a router is one device, and the fuller entry is the one kept
+    const twice = groupClients([cam(61, 'Trailer 585', 1), { ...cam(61, 'Trailer 585', 1), ip: null }, { ...cerbo(61, 'Trailer 585'), name: undefined, signal: undefined }, cerbo(61, 'Trailer 585')]);
+    assert.equal(twice.get(61).clients.length, 2);
+    assert.equal(twice.get(61).clients.find(c => c.kind === 'camera').ip, '192.168.50.35');
+    assert.equal(twice.get(61).clients.find(c => c.kind === 'cerbo').signal, -81);
     assert.deepEqual(g.get(70).clients[0], { mac: '1C:C3:16:00:00:01', kind: 'camera', name: null, manufacturer: 'Xiamen Milesight IoT Co., Ltd.', connection: 'ethernet', ip: '192.168.50.35', ssid: null, signal: null });
 });
 

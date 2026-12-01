@@ -37,13 +37,20 @@ export function groupClients(list = []) {
     for (const c of list) {
         const id = c?.device?.id;
         if (id == null || !c.mac || c.active === false || (c.status && c.status !== 'active')) continue;
-        if (!out.has(id)) out.set(id, { name: c.device.name || null, clients: [] });
-        out.get(id).clients.push({
-            mac: String(c.mac).toUpperCase(), kind: classifyClient(c), name: c.name || null, manufacturer: c.manufacturer || null,
+        if (!out.has(id)) out.set(id, { name: c.device.name || null, byMac: new Map() });
+        const mac = String(c.mac).toUpperCase();
+        const one = {
+            mac, kind: classifyClient(c), name: c.name || null, manufacturer: c.manufacturer || null,
             connection: c.connection_type === 'wireless' ? 'wifi' : 'ethernet', ip: c.ip || null, ssid: c.ssid || null,
             signal: Number.isFinite(Number(c.signal)) && c.signal != null ? Number(c.signal) : null,
-        });
+        };
+        // InControl can list one device twice on a router (two addresses, or wired and wireless): it is one device.
+        // Keep the entry that says more.
+        const had = out.get(id).byMac.get(mac);
+        const worth = (x) => (x.name ? 2 : 0) + (x.ip ? 1 : 0) + (x.signal != null ? 1 : 0) + (x.kind !== 'other' ? 2 : 0);
+        if (!had || worth(one) > worth(had)) out.get(id).byMac.set(mac, one);
     }
+    for (const g of out.values()) { g.clients = [...g.byMac.values()]; delete g.byMac; }
     return out;
 }
 
@@ -122,6 +129,9 @@ export function trackShortfall(entry, unit, now) {
 
 // ---------- fetching and keeping ----------
 
+// How the last poll, save and reload went, for the admin status readout
+export const clientsStatus = { polled_at: null, routers: 0, clients: 0, saved: null, seeded: null };
+
 // One request for the whole group, folded into what is remembered. unitFor(routerName) gives the trailer's name.
 export async function pollRouterClients({ ic2Fetch, db = null, unitFor = (n) => n, now = Date.now() } = {}) {
     const res = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/client`);
@@ -135,12 +145,15 @@ export async function pollRouterClients({ ic2Fetch, db = null, unitFor = (n) => 
     }
     // A router that reported nothing this time keeps what it had, marked as not listed
     for (const [id, entry] of routerClients) if (!groups.has(id)) routerClients.set(id, { ...entry, listed: false });
+    const saved = { db: !!(db && dbAvailable) };
     if (db && dbAvailable) {
-        await db.upsertRouterClients(rows, now).catch(err => console.error('  Router clients not saved:', err.message));
+        const attempt = async (what, fn) => { try { saved[what] = (await fn()) ?? 'ok'; } catch (err) { saved[what] = `failed: ${err.message}`; console.error(`  Router ${what} not saved:`, err.message); } };
         const day = new Date(now).toISOString().slice(0, 10);
-        await db.upsertCameraPeaks([...groups].map(([id, g]) => ({ router_id: id, day, cameras: g.clients.filter(c => c.kind === 'camera').length }))).catch(() => { });
-        await db.saveCameraShortfalls([...groups.keys()].map(id => ({ router_id: id, short_since: routerClients.get(id).short_since }))).catch(() => { });
+        await attempt('clients', () => db.upsertRouterClients(rows, now));
+        await attempt('peaks', () => db.upsertCameraPeaks([...groups].map(([id, g]) => ({ router_id: id, day, cameras: g.clients.filter(c => c.kind === 'camera').length }))));
+        await attempt('shortfalls', () => db.saveCameraShortfalls([...groups.keys()].map(id => ({ router_id: id, short_since: routerClients.get(id).short_since }))));
     }
+    Object.assign(clientsStatus, { polled_at: now, routers: groups.size, clients: rows.length, saved });
     return { routers: groups.size, clients: rows.length };
 }
 
@@ -158,8 +171,10 @@ export async function seedRouterClients(db, now = Date.now()) {
         if (e) e.peak[new Date(p.day).toISOString().slice(0, 10)] = p.max_cameras;
     }
     for (const s of shorts) {
-        const e = routerClients.get(s.router_id);
-        if (e) e.short_since = Number(s.short_since);
+        // Kept even when no device rows came back: the clock on a missing camera must survive a restart
+        if (!routerClients.has(s.router_id)) routerClients.set(s.router_id, { name: null, at: 0, clients: new Map(), peak: {}, short_since: null, listed: false });
+        routerClients.get(s.router_id).short_since = Number(s.short_since);
     }
+    clientsStatus.seeded = { at: now, client_rows: clients.length, peak_rows: peaks.length, shortfalls: shorts.length, routers: routerClients.size };
     return routerClients.size;
 }

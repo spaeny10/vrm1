@@ -8,6 +8,8 @@ import { pool } from './core.js';
 // rows: [{ router_id, router_name, mac, kind, name, manufacturer, connection, ip, ssid, signal }], all connected at `now`
 export async function upsertRouterClients(rows, now = Date.now()) {
     if (!pool || !rows.length) return 0;
+    // One row per device per router: a statement can't touch the same row twice
+    rows = [...new Map(rows.map(r => [`${r.router_id}|${r.mac}`, r])).values()];
     const col = (k) => rows.map(r => r[k] ?? null);
     const result = await pool.query(
         `INSERT INTO router_clients (router_id, router_name, mac, kind, name, manufacturer, connection, ip, ssid, signal, first_seen, last_seen)
