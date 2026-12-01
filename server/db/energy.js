@@ -83,6 +83,61 @@ export async function recomputeDailyYield(days = 14, { capKw = 1.96, minReadings
     return result.rows;
 }
 
+// Recount each day's consumption from the stored readings: the trailer's load, added up over the time
+// between readings (same rule as usedBetween in services/energy.js). The running total is kept in
+// memory, so before this every restart began the day again from nothing. A day is rewritten when the
+// readings cover at least half of it (today always is). Returns the rows it changed.
+export async function recomputeDailyConsumption(days = 14, { minHours = 12, now = Date.now() } = {}) {
+    if (!pool) return [];
+    const firstDay = new Date(now - days * 86400000).toISOString().slice(0, 10);
+    const since = Date.parse(`${firstDay}T00:00:00Z`) - 3600000;
+    const result = await pool.query(
+        `WITH s AS (
+             SELECT site_id, timestamp AS ts, GREATEST(dc_load_watts, 0) AS w,
+                    LAG(GREATEST(dc_load_watts, 0)) OVER w AS pw, LAG(timestamp) OVER w AS pts
+               FROM site_snapshots
+              WHERE timestamp >= $1 AND dc_load_watts IS NOT NULL
+             WINDOW w AS (PARTITION BY site_id ORDER BY timestamp)
+         ), part AS (
+             SELECT site_id, (to_timestamp(ts / 1000) AT TIME ZONE 'UTC')::date AS date,
+                    CASE WHEN pts IS NOT NULL AND ts - pts <= 3600000 THEN (ts - pts) / 3600000.0 ELSE 0 END AS hours,
+                    (w + COALESCE(pw, w)) / 2.0 AS watts
+               FROM s
+         ), day AS (
+             SELECT site_id, date, SUM(hours) AS hours, ROUND(SUM(watts * hours)::numeric) AS wh
+               FROM part GROUP BY 1, 2
+         )
+         UPDATE daily_energy_summary e
+            SET consumed_wh = day.wh, consumption_source = 'DC power accumulation', updated_at = $4
+           FROM day
+          WHERE e.site_id = day.site_id AND e.date = day.date AND day.date >= $2::date
+            AND (day.hours >= $3 OR day.date = (to_timestamp($4 / 1000.0) AT TIME ZONE 'UTC')::date)
+            AND e.consumed_wh IS DISTINCT FROM day.wh
+        RETURNING e.site_id, e.date, e.consumed_wh`,
+        [since, firstDay, minHours, now]
+    );
+    return result.rows;
+}
+
+// Solar figures stored between `since` and `until` were read from a charger that had stopped sending
+// (VRM still lists it, ahead of the one that replaced it). They say nothing about the sun: blank them,
+// so the days read as not known instead of as no solar. Returns how many readings were blanked.
+export async function clearMisreadSolar(siteId, since, until = Date.now()) {
+    if (!pool) return 0;
+    const r = await pool.query(
+        `UPDATE site_snapshots SET solar_yield_today = NULL, solar_yield_yesterday = NULL, solar_watts = NULL
+          WHERE site_id = $1 AND timestamp > $2 AND timestamp < $3
+            AND (solar_yield_today IS NOT NULL OR solar_yield_yesterday IS NOT NULL OR solar_watts IS NOT NULL)`,
+        [siteId, since, until]
+    );
+    await pool.query(
+        `UPDATE daily_energy_summary SET yield_wh = NULL, updated_at = $3
+          WHERE site_id = $1 AND date > (to_timestamp($2 / 1000.0) AT TIME ZONE 'UTC')::date AND yield_wh IS NOT NULL`,
+        [siteId, since, until]
+    );
+    return r.rowCount;
+}
+
 export async function getDailyEnergy(siteId, days = 14) {
     if (!pool) return [];
     const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
@@ -101,7 +156,7 @@ export async function getAllDailyEnergy(days = 14) {
     const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
     const result = await pool.query(
         `SELECT site_id, date, site_name, yield_wh, consumed_wh, soc_start_of_day, expected_yield_wh,
-                battery_soc_eod, mppt_state_eod
+                battery_soc_eod, mppt_state_eod, consumption_source
          FROM daily_energy_summary
          WHERE date >= $1::date
          ORDER BY site_id, date ASC`,

@@ -11,6 +11,8 @@ import { isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { updateDailyEnergy } from './energy.js';
 import { estimateSoc } from './soc.js';
 import { readInstallation, shouldRead } from './vrmMeta.js';
+import { liveRecords, goneDevices, misreadSolar } from './diag.js';
+import { forgetMisreadSolar } from './solarRepair.js';
 import { vrmMeta } from '../state.js';
 import { fetchSolarIrradiance } from './weather.js';
 import { syncOfflineRequests } from './autoRequests.js';
@@ -64,7 +66,13 @@ export async function pollAllSites() {
                     const diagRes = await vrmFetch(
                         `/installations/${site.idSite}/diagnostics?count=200`
                     );
-                    const records = diagRes?.records || [];
+                    // Only what is current: VRM still lists devices that were unplugged or replaced, with their last values
+                    const allRecords = diagRes?.records || [];
+                    const records = liveRecords(allRecords);
+                    const gone = goneDevices(allRecords);
+                    // Solar that was being read from a dead charger: the stored figures are blanked, once
+                    const misread = misreadSolar(allRecords);
+                    if (misread) await forgetMisreadSolar(site.idSite, site.name, misread);
 
                     const yieldToday = extractDiagValue(records, 'YT');
                     const yieldYesterday = extractDiagValue(records, 'YY');
@@ -102,7 +110,7 @@ export async function pollAllSites() {
                         }
                     }
 
-                    const vrmTs = extractVrmTimestamp(records);
+                    const vrmTs = extractVrmTimestamp(allRecords);
 
                     // The percentage: OMNI's own, from the pack voltage. The BMS's figure is kept beside it.
                     const reportedSoc = extractDiagValue(records, 'SOC') ?? extractDiagValue(records, 'bs');
@@ -139,7 +147,10 @@ export async function pollAllSites() {
                         inverter_mode: inverterMode,
                         mppt_state: mpptState,
                         firmware_version: firmwareVersion,
-                        time_to_go_min: timeToGoMin,
+                        // A BMS with no estimate sends 0: that is not "empty now"
+                        time_to_go_min: timeToGoMin > 0 ? timeToGoMin : null,
+                        // Devices VRM lists for this Cerbo that have stopped sending, with nothing in their place
+                        devices_gone: gone.filter(g => !g.replaced && (g.device === 'Solar Charger' || g.device === 'Battery Monitor')),
                     };
 
                     snapshotCache.set(site.idSite, snapshot);

@@ -114,3 +114,50 @@ test('a finished day’s leftover belongs to the day it was made, not the day th
     near(dailyEnergy.get(569)[yesterday].yield_wh, 6180);
     assert.equal(dailyEnergy.get(569)[today].yield_wh, 0);
 });
+
+// ---- consumption: the load added up over the time between readings ----
+const { consumptionAccumulator } = await import('../state.js');
+const { usedBetween } = await import('./energy.js');
+const use = (id, watts, minutes, ce = null) => { updateDailyEnergy(id, `Trailer ${id}`, null, ce, 26.4, null, watts); mock.timers.setTime(Date.now() + minutes * 60000); };
+const usedToday = (id) => dailyEnergy.get(id)[new Date().toISOString().slice(0, 10)];
+
+test('consumption is the load added up between readings, however far apart the Cerbo uploads', () => {
+    fresh(); consumptionAccumulator.clear();
+    for (let i = 0; i < 9; i++) use(601, 100, 15);                  // a Cerbo that uploads every fifteen minutes: two hours
+    assert.equal(usedToday(601).consumed_wh, 200);
+    assert.equal(usedToday(601).consumption_source, 'DC power accumulation');
+    fresh(); consumptionAccumulator.clear();
+    for (let i = 0; i < 25; i++) use(585, 100, 5);                  // and one read every five
+    assert.equal(usedToday(585).consumed_wh, 200);
+});
+
+test('a restart carries on from what is recorded for the day instead of starting again', () => {
+    fresh(); consumptionAccumulator.clear();
+    for (let i = 0; i < 9; i++) use(601, 100, 15);
+    consumptionAccumulator.clear();                                 // the server restarts
+    use(601, 100, 15);
+    assert.equal(usedToday(601).consumed_wh, 200);                  // nothing lost
+    use(601, 100, 15);
+    assert.equal(usedToday(601).consumed_wh, 225);
+});
+
+test('more than an hour without a reading adds nothing, and a missing reading keeps the total', () => {
+    assert.equal(usedBetween(100, 100, 0.25), 25);
+    assert.equal(usedBetween(80, 120, 0.5), 50);                    // the average of the two
+    assert.equal(usedBetween(100, 100, 3), 0);
+    assert.equal(usedBetween(null, 100, 0.25), 25);
+    assert.equal(usedBetween(100, null, 0.25), 0);
+    fresh(); consumptionAccumulator.clear();
+    use(7, 100, 30); use(7, 100, 30);
+    use(7, null, 30);                                               // no load in this reading
+    assert.equal(usedToday(7).consumed_wh, 50);
+    use(7, 100, 30);                                                // an hour since the last load reading: still bridged
+    assert.equal(usedToday(7).consumed_wh, 150);
+});
+
+test("the BMS's consumed-Ah figure is not taken for the day's consumption", () => {
+    fresh(); consumptionAccumulator.clear();
+    use(5011, 100, 15, -74);                                        // 74 Ah below full is not 1.9 kWh used today
+    use(5011, 100, 15, -74);
+    assert.equal(usedToday(5011).consumed_wh, 25);
+});

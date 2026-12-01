@@ -52,7 +52,7 @@ export function parseDiagnostics(records = []) {
         current: diagValue(records, 'I') ?? diagValue(records, 'bc'),
         temp: diagValue(records, 'BT') ?? diagValue(records, 'bT'),
         consumedAh: diagValue(records, 'CE'),
-        timeToGo: diagText(records, 'TTG'),
+        timeToGo: diagValue(records, 'TTG') > 0 ? diagText(records, 'TTG') : null,
         minCell: diagValue(records, 'mcV'),
         maxCell: diagValue(records, 'McV'),
         solarW: diagValue(records, 'ScW') ?? diagValue(records, 'Pdc'),

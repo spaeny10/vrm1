@@ -28,7 +28,7 @@ import {
     getComponents, insertComponent, updateComponent,
     computeDailyMetrics, getFleetAnalyticsSummary, getJobSiteRankings,
     getAnalyticsByJobSite, getAnalyticsByTrailer, getAnalyticsDateRange,
-    upsertDailyEnergy, getAllDailyEnergy, recomputeDailyYield,
+    upsertDailyEnergy, getAllDailyEnergy, recomputeDailyYield, recomputeDailyConsumption,
     insertAlertHistory, resolveAlert, getActiveAlerts, getAlertHistory,
     getBatteryHistory,
     createUser, getUserByUsername, getUserById, getUsers, updateUser, deleteUser,
@@ -386,6 +386,16 @@ async function start() {
             console.log(`  Daily solar recounted from readings: ${changed.length} day${changed.length === 1 ? '' : 's'} corrected${first ? ' (two-week recount)' : ''}`);
         } catch (err) {
             console.error('  Daily solar recount failed:', err.message);
+        }
+        // Each day's consumption likewise: the running total lives in memory, so a restart used to begin the
+        // day again from nothing. Two weeks the first time, then yesterday and today on every start.
+        try {
+            const first = (await getSetting('daily_consumption_recounted_v1', 'no')) !== 'yes';
+            const changed = await recomputeDailyConsumption(first ? 14 : 1);
+            if (first) await setSetting('daily_consumption_recounted_v1', 'yes');
+            console.log(`  Daily consumption recounted from readings: ${changed.length} day${changed.length === 1 ? '' : 's'} corrected${first ? ' (two-week recount)' : ''}`);
+        } catch (err) {
+            console.error('  Daily consumption recount failed:', err.message);
         }
         await seedDailyEnergyFromDb();
         // The last month's daily battery figures, worked out again from voltage (once, in the background)

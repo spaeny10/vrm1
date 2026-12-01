@@ -39,9 +39,7 @@ app.get('/v2/installations/:id/diagnostics', (req, res) => {
     if (t.scenario === 'no_data') return res.json({ success: true, records: [] })
     const v = telemetry(t)
     const rec = (Device, code, rawValue) => ({ idSite: t.vrmId, timestamp: v.ts, Device, code, rawValue })
-    res.json({
-        success: true,
-        records: [
+    const records = [
             rec('Battery Monitor', 'SOC', v.soc),
             rec('Battery Monitor', 'V', v.voltage),
             rec('Battery Monitor', 'I', v.current),
@@ -56,8 +54,20 @@ app.get('/v2/installations/:id/diagnostics', (req, res) => {
             rec('Solar Charger', 'H19', v.lifetimeKwh),
             rec('System overview', 'Pc', v.load),
             rec('Gateway', 'FW', 'v3.40'),
-        ],
-    })
+        ]
+    // BV-104 had its solar charger replaced: VRM still lists the old one, first, with the last values it sent
+    if (t.unit === 'BV-104') {
+        const dead = v.ts - 40 * 86400
+        for (const r of records) if (r.Device === 'Solar Charger') r.instance = 280
+        const at = records.findIndex(r => r.Device === 'Solar Charger')
+        records.splice(at, 0, ...['ScW', 'YT', 'YY', 'ScS'].map(code => ({ ...rec('Solar Charger', code, 0), instance: 279, timestamp: dead })))
+    }
+    // BV-108's BMS dropped off the Cerbo five hours ago: its readings stopped, the charger still measures the battery
+    if (t.unit === 'BV-108') {
+        for (const r of records) if (r.Device === 'Battery Monitor') r.timestamp = v.ts - 5 * 3600
+        records.push(rec('System overview', 'bv', v.voltage))
+    }
+    res.json({ success: true, records })
 })
 
 // What the installation list adds when asked for its optional fields

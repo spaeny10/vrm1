@@ -51,7 +51,7 @@ Database tables:
    battery_soc REAL (0-100%), battery_voltage REAL (V), battery_current REAL (A),
    battery_temp REAL (°C), battery_power REAL (W), solar_watts REAL (W),
    solar_yield_today REAL (kWh), solar_yield_yesterday REAL (kWh), charge_state TEXT,
-   consumed_ah REAL (consumed amp-hours from CE diagnostic, most accurate consumption),
+   consumed_ah REAL (amp-hours the battery stands below full, per the BMS: NOT a day's consumption, often 0),
    dc_load_watts REAL (DC load power in watts), load_current REAL (load amps),
    load_state TEXT (on/off), inverter_mode TEXT, mppt_state TEXT,
    alarm_reason TEXT, error_code TEXT, lifetime_yield_kwh REAL (cumulative solar kWh),
@@ -93,7 +93,7 @@ Database tables:
 7. daily_energy_summary — Daily solar yield and consumption per trailer
    Columns: site_id INTEGER, date DATE, site_name TEXT, yield_wh NUMERIC (solar Wh),
    consumed_wh NUMERIC (consumption Wh), soc_start_of_day REAL, expected_yield_wh NUMERIC,
-   consumption_source TEXT ('CE diagnostic'|'DC power accumulation'|'SOC delta estimate'),
+   consumption_source TEXT ('DC power accumulation' = the measured load added up over the day, the normal source | 'SOC delta estimate' = a rough estimate when no load is read | 'CE diagnostic' = older rows: battery depth below full, not a day's use),
    battery_soc_eod REAL (end-of-day battery SOC %), mppt_state_eod INTEGER (0-7: 0=Off, 3=Bulk, 4=Absorption, 5=Float, 6=Storage),
    updated_at BIGINT (ms). PRIMARY KEY(site_id, date)
 
@@ -366,15 +366,15 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
             '',
             '=== DEVICE STATUS ===',
             `DC Load Power (now): ${fmt(snapshot.dc_load_watts, 'W')}`,
-            `Load Current: ${fmt(snapshot.load_current, 'A')}`,
-            `Load Output: ${fmt(snapshot.load_state)}`,
-            `Inverter Mode: ${fmt(snapshot.inverter_mode)}`,
+            ...(snapshot.load_current != null ? [`Load Current: ${snapshot.load_current}A`] : []),
+            ...(snapshot.load_state != null ? [`Load Output: ${snapshot.load_state}`] : []),
+            ...(snapshot.inverter_mode != null ? [`Inverter Mode: ${snapshot.inverter_mode}`] : []),
             `Alarm Reason: ${snapshot.alarm_reason != null ? snapshot.alarm_reason : 'None'}`,
             `Error Code: ${snapshot.error_code != null ? snapshot.error_code : 'None'}`,
-            `MPPT State: ${fmt(snapshot.mppt_state)}`,
-            `Lifetime Yield: ${fmt(snapshot.lifetime_yield_kwh, ' kWh')}`,
-            `Time to Go (Victron estimate): ${snapshot.time_to_go_min != null ? `${Math.round(snapshot.time_to_go_min / 60 * 10) / 10} hours` : 'N/A'}`,
-            `Firmware: ${fmt(snapshot.firmware_version)}`,
+            ...(snapshot.mppt_state != null ? [`MPPT State: ${snapshot.mppt_state}`] : []),
+            ...(snapshot.lifetime_yield_kwh != null ? [`Lifetime Yield: ${snapshot.lifetime_yield_kwh} kWh`] : []),
+            ...(snapshot.battery_soc_reported != null && snapshot.soc_from === 'voltage' ? [`The BMS's own percentage: ${snapshot.battery_soc_reported}% (not relied on: the SOC above is worked out from voltage)`] : []),
+            ...((snapshot.devices_gone || []).map(g => `NOT REPORTING to the Cerbo for ${g.hours_behind} hours: ${g.device}. Its last values are not shown.`)),
             '',
             '=== COMPUTED INTELLIGENCE ===',
             `Yesterday's Solar Score: ${fmt(intel.solar.score, '%')} (${intel.solar.score_label ?? 'N/A'}) — completed day, location+weather adjusted`,
@@ -435,10 +435,10 @@ Consider:
 - How many days can this trailer run without sunlight?
 - Any temperature or voltage concerns?
 - Are there active alarms or error codes that need attention?
-- What is the inverter mode and is the load output functioning?
-- How reliable is the consumption data? (Check the "Consumption Data Source" — CE diagnostic is most accurate, DC power accumulation and SOC delta are estimates)
-- If consumption data shows N/A, note that autonomy calculations are unavailable and recommend investigating load metering
-- How does lifetime yield compare to expected cumulative production for the trailer's age?
+- Daily consumption is the trailer's measured load added up over the day ("DC power accumulation"). A day marked "SOC delta estimate" is only a rough estimate.
+- Days run on UTC, so today's yield and consumption are a part day: never compare them with a full day.
+- In the daily history, "?" means that figure was not being read that day. It is unknown, not zero: do not count it as a day without sun or without load.
+- A reading that is not listed is not measured on this trailer. Its absence is not a fault and needs no recommendation.
 
 Be specific with numbers. Reference the hardware specs. Keep under 400 words.
 Respond in plain text with the section headers above.`;

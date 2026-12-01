@@ -438,6 +438,13 @@ export function computeTechStatus(siteId, alertsMap) {
         reasons.push(`Battery hot: ${fmtTempF(snapshot.battery_temp)}`);
     }
 
+    // A device the Cerbo has stopped hearing from, with nothing in its place. Its last values are no
+    // longer read, so say what is missing instead of showing nothing.
+    const gone = snapshot.devices_gone || [];
+    const lostSolar = gone.find(g => g.device === 'Solar Charger');
+    const lostBattery = gone.find(g => g.device === 'Battery Monitor');
+    if (lostSolar) reasons.push(`Solar charger stopped reporting to the Cerbo ${formatAge(lostSolar.hours_behind * 3600000)} ago, so solar can't be seen`);
+
     // Energy deficit streak >= 5 days — urgent only once the battery is
     // actually being drawn down. At 80%+ it's a trend to watch, not a dispatch.
     const deficitStreak = alertsMap?.[siteId] ?? 0;
@@ -466,6 +473,8 @@ export function computeTechStatus(siteId, alertsMap) {
     if (snapshot.battery_temp != null && snapshot.battery_temp >= 40) {
         watchReasons.push(`Battery warm: ${fmtTempF(snapshot.battery_temp)}`);
     }
+
+    if (lostBattery) watchReasons.push(`Battery monitor stopped reporting to the Cerbo ${formatAge(lostBattery.hours_behind * 3600000)} ago; voltage is read from the solar charger`);
 
     // SOC declining > 2%/day (but not yet critical-imminent)
     if (socTrend && socTrend.declining && socTrend.slopePerDay < -2) {

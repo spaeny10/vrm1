@@ -31,6 +31,16 @@ export function yieldParts(prev, now, sinceChange = 0.1, sinceReading = sinceCha
 }
 export const yieldIncrement = (...args) => { const p = yieldParts(...args); return p.now + p.earlier; };
 
+// Energy used between two readings of a trailer's load, in Wh: the average of the two, over the time
+// between them. Readings come minutes apart (a Cerbo may upload only every fifteen); past an hour
+// there is no saying what happened in between, so nothing is added.
+export function usedBetween(prevW, nowW, hours) {
+    if (nowW == null || !(hours > 0) || hours > 1) return 0;
+    const a = Math.max(0, Number(nowW));
+    const b = prevW == null ? a : Math.max(0, Number(prevW));
+    return ((a + b) / 2) * hours;
+}
+
 export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, voltage, batterySoc, dcLoadW = null, loadCurrent = null, expectedYieldWh = null, yieldYesterday = null) {
     const date = todayStr();
     const now = Date.now();
@@ -61,48 +71,26 @@ export function updateDailyEnergy(siteId, siteName, yieldToday, consumedAh, volt
         const moved = !tr || tr.yt !== yieldToday;
         yieldTracker.set(siteId, { date, wh: yieldWh, yt: yieldToday, yy: yieldYesterday, at: now, changedAt: moved ? now : (tr.changedAt ?? tr.at) });
     }
-    let consumedWh = null;
-    let consumptionSource = null;
+    // What the trailer used today: its load in watts, added up over the time between readings.
+    // (The BMS's "consumed Ah" is how far the battery stands below full, not a day's use: it is not used.)
+    let consumedWh = siteData[date]?.consumed_wh ?? null;
+    let consumptionSource = siteData[date]?.consumption_source ?? null;
 
-    // Tier 1: CE diagnostic (consumed Ah × voltage) — most accurate
-    // CE resets to 0 when the battery synchronizes at 100% SOC, so CE=0
-    // is unreliable — skip to lower tiers for a better estimate
-    if (consumedAh !== null && consumedAh !== 0 && voltage !== null) {
-        consumedWh = Math.abs(consumedAh) * voltage;
-        consumptionSource = 'CE diagnostic';
+    let consumptionW = dcLoadW;
+    if (consumptionW === null && loadCurrent !== null && voltage !== null) {
+        consumptionW = Math.abs(loadCurrent) * voltage;
     }
-
-    // Tier 2: Accumulate DC load power over time (Riemann sum)
-    if (consumedWh === null) {
-        // Determine instantaneous DC load watts from available sources
-        let consumptionW = dcLoadW;
-        if (consumptionW === null && loadCurrent !== null && voltage !== null) {
-            consumptionW = Math.abs(loadCurrent) * voltage;
-        }
-
+    if (consumptionW !== null) {
         const acc = consumptionAccumulator.get(siteId);
-        if (acc && acc.date === date && consumptionW === null) {
-            // Missing reading this poll: keep the running total, skip the interval
-            acc.lastTimestamp = now;
-            if (acc.wh > 0) { consumedWh = Math.round(acc.wh); consumptionSource = 'DC power accumulation'; }
-        } else if (acc && acc.date === date) {
-            const elapsedHours = (now - acc.lastTimestamp) / 3600000;
-            // Guard against unreasonable gaps (>10 min means server was probably down)
-            if (elapsedHours > 0 && elapsedHours < 0.17) {
-                acc.wh += consumptionW * elapsedHours;
-            }
-            acc.lastTimestamp = now;
-            if (acc.wh > 0) {
-                consumedWh = Math.round(acc.wh);
-                consumptionSource = 'DC power accumulation';
-            }
-        } else {
-            // Start new accumulator for this day
-            consumptionAccumulator.set(siteId, { date, wh: 0, lastTimestamp: now });
-        }
+        // After a restart there is no running total in memory: carry on from what is recorded for today
+        const soFar = !acc ? (siteData[date]?.consumed_wh ?? 0) : acc.date === date ? acc.wh : 0;
+        const wh = soFar + (acc ? usedBetween(acc.lastW, consumptionW, (now - acc.lastTimestamp) / 3600000) : 0);
+        consumptionAccumulator.set(siteId, { date, wh, lastTimestamp: now, lastW: consumptionW });
+        consumedWh = Math.round(wh);
+        consumptionSource = 'DC power accumulation';
     }
 
-    // Tier 3: SOC delta estimation
+    // With no load reading at all: an estimate from what the battery gained or lost
     // Energy balance: yield = battery_charge_change + consumption
     // So: consumption = yield - battery_charge_change
     // battery_charge_change = (currentSOC - startSOC) * battery_capacity / 100
@@ -176,6 +164,7 @@ export async function seedDailyEnergyFromDb() {
                     site_name: row.site_name || `Site ${siteId}`,
                     yield_wh: row.yield_wh != null ? Number(row.yield_wh) : null,
                     consumed_wh: row.consumed_wh != null ? Number(row.consumed_wh) : null,
+                    consumption_source: row.consumption_source || null,
                     expected_yield_wh: row.expected_yield_wh != null ? Number(row.expected_yield_wh) : null,
                     // End-of-day state drives throttle detection in isRealDeficit —
                     // without it every reloaded day reads as a real deficit
