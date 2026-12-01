@@ -14,6 +14,7 @@ import { Page, Card, Stats, Stat, Dot, Badge, HealthBadge, Soc, Signal, Search, 
 import { HEALTH, fmtAgo, fmtDate, fmtDateTime, fmtMoney, plural } from '../ui/format'
 import { RentalStatusBadge, RentalActionButtons, pricingLabel, useRentalEventFlow } from '../components/RentalLifecycle'
 import ReportPanel from '../components/ReportPanel'
+import { SubscriptionsCard } from '../components/sites/SiteTools'
 import MentionInput, { extractMentions, renderNoteWithMentions } from '../components/MentionInput'
 import TagPicker, { NOTE_CATEGORIES, parseTags } from '../components/TagPicker'
 import TicketRow from '../components/helpdesk/TicketRow'
@@ -101,7 +102,7 @@ export default function SiteDetail() {
                 <div className="stack">
                     <Card title="Trailers on this site" meta={trailers.length || null} flush>
                         {boardLoading && !board ? <Loading /> : trailers.length === 0 ? (
-                            <Empty compact title="No trailers here right now">Trailers appear once they're delivered to this site.</Empty>
+                            <Empty compact title="No trailers here right now">Put a trailer on this site from the Sites page (Site Unknown) or the trailer board in Settings.</Empty>
                         ) : (
                             <div className="list">
                                 {trailers.map(r => (
@@ -159,6 +160,7 @@ export default function SiteDetail() {
                 </div>
 
                 <div className="stack">
+                    {!site.is_headquarters && <SubscriptionsCard siteId={siteId} trailers={trailers.length} canEdit={canEdit} />}
                     <ContactsCard site={site} canEdit={canEdit} workspace={workspace} />
                     <ServiceCard siteId={siteId} canEdit={canEdit} />
                 </div>

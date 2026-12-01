@@ -1,5 +1,4 @@
 import { freezeState, getCachedWeather, warmWeather } from '../services/weather.js';
-import { runClustering } from '../clustering.js';
 import { FREEZE_THRESHOLD_C, IC2_CLIENT_ID, IC2_CLIENT_SECRET, IC2_GROUP_ID, IC2_ORG_ID } from '../config.js';
 import { getGpsSuggestions, getJobSites, getPool, getTrailerAssignments, insertAuditLog, insertJobSite, linkIc2Device, updateGpsSuggestionStatus, updateTrailerGps, upsertTrailerAssignment } from '../db.js';
 import { getPepwaveForTrailer, hasVrmData } from '../lib/util.js';
@@ -265,11 +264,6 @@ app.post('/api/gps/refresh', requireRole('admin', 'technician'), async (req, res
             });
             await Promise.all(promises);
             if (i + 5 < gpsDevices.length) await new Promise(r => setTimeout(r, 500));
-        }
-
-        // Re-run clustering after GPS refresh
-        if (dbAvailable && updated > 0) {
-            try { await runClustering(); } catch (e) { /* non-critical */ }
         }
 
         // Clear stale geofence alerts — GPS positions have changed

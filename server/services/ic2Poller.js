@@ -11,7 +11,6 @@ import { snapshotCache } from '../state.js';
 import { rosterEntry, rosterEntryForRouter } from './roster.js';
 import { pollRouterClients } from './routerClients.js';
 import * as clientsDb from '../db/routerClients.js';
-import { runClustering } from '../clustering.js';
 import { checkGeofences, detectGpsChanges } from './geofence.js';
 
 // A replaced Cerbo leaves an old installation with the same name in VRM, so
@@ -324,16 +323,8 @@ export async function pollIc2Devices() {
             );
         }
 
-        // Re-run clustering periodically after GPS updates (every 30 min, not every poll)
-        if (dbAvailable && gpsCache.size > 0) {
-            const CLUSTER_INTERVAL = 30 * 60 * 1000; // 30 minutes
-            if (!pollIc2Devices._lastCluster || Date.now() - pollIc2Devices._lastCluster > CLUSTER_INTERVAL) {
-                pollIc2Devices._lastCluster = Date.now();
-                runClustering().catch(err =>
-                    console.error('  Auto-clustering after IC2 poll failed:', err.message)
-                );
-            }
-        }
+        // (GPS no longer makes sites or places trailers: people do, on the Sites page. A trailer that
+        // has moved away from its site is flagged by the geofence check below.)
 
         // Check geofences after GPS update (async, don't block)
         if (gpsCache.size > 0) {

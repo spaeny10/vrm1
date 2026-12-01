@@ -15,6 +15,7 @@ import { hasVrmData, todayStr, formatAge, parseDeviceTime } from '../lib/util.js
 import { computeAlerts } from './alerts.js';
 import { computeTechStatus, computeHealthGrade, silentTelemetryStatus } from './intelligence.js';
 import { refreshRoster, getRoster } from './roster.js';
+import { siteSubscriptions } from './siteSubs.js';
 
 // Sort order: things to act on first, the yard last
 const SEVERITY = { offline: 0, attention: 1, watch: 2, unknown: 3, good: 4, inactive: 5 };
@@ -184,10 +185,14 @@ export async function buildSiteBoard(rows) {
     const roster = getRoster();
     const [companies, openRentals] = await Promise.all([getCompanies(), getRentals({ open: true })]);
     const companyById = new Map(companies.map(c => [c.id, c]));
+    const subs = await siteSubscriptions().catch(() => ({ bySite: new Map(), enabled: false }));
     return (roster.jobSites || []).map(js => {
         const trailers = trailerRows.filter(r => r.site?.id === js.id);
         const rentals = openRentals.filter(r => r.job_site_id === js.id);
+        // An old site that was put away is only shown while something is still on it
+        if (js.status === 'archived' && !trailers.length) return null;
         const s = summarize(trailers);
+        const paid = subs.bySite.get(js.id) || null;
         return {
             id: js.id,
             uid: js.uid,
@@ -198,6 +203,10 @@ export async function buildSiteBoard(rows) {
             latitude: js.latitude,
             longitude: js.longitude,
             is_hq: !!js.is_headquarters,
+            archived: js.status === 'archived',
+            // Who is paying for it: its Odoo subscriptions. 'active' | 'ended' | 'none'. Null for the yard, when Odoo
+            // is not connected, and until sites have been set up from subscriptions (no site has one yet).
+            subscription: subs.enabled && subs.bySite.size > 0 && !js.is_headquarters ? { state: paid?.state || 'none', slots: paid?.slots ?? 0, orders: paid?.subscriptions || [] } : null,
             customer: js.company_id && companyById.get(js.company_id) ? { id: js.company_id, name: companyById.get(js.company_id).name } : null,
             trailers: trailers.length,
             health: s,
@@ -205,5 +214,5 @@ export async function buildSiteBoard(rows) {
             rentals_open: rentals.length,
             rentals_billing: rentals.filter(r => r.status === 'billing' || r.status === 'called_off').length,
         };
-    }).sort((a, b) => (a.is_hq - b.is_hq) || a.name.localeCompare(b.name));
+    }).filter(Boolean).sort((a, b) => (a.is_hq - b.is_hq) || a.name.localeCompare(b.name));
 }

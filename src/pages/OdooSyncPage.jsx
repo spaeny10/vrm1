@@ -8,6 +8,7 @@ import { Page, Card, Stats, Stat, Chips, Seg, Badge, Empty, AllClear, Loading, I
 import CustomersPanel from '../components/odoo/CustomersPanel'
 import JobNamesPanel from '../components/odoo/JobNamesPanel'
 import LinksPanel from '../components/odoo/LinksPanel'
+import SiteSetupPanel from '../components/odoo/SiteSetupPanel'
 import { useWorkspace } from '../components/WorkspaceProvider'
 import { fmtAgo, fmtDateTime, plural } from '../ui/format'
 
@@ -49,7 +50,7 @@ export default function OdooSyncPage() {
     // ?view=customers opens straight on the customers view, so other pages can link to it
     const [params, setParams] = useSearchParams()
     const wanted = params.get('view')
-    const view = wanted === 'customers' ? 'customers' : wanted === 'prices' && showMoney ? 'prices' : 'fleet'
+    const view = wanted === 'customers' || wanted === 'sites' ? wanted : wanted === 'prices' && showMoney ? 'prices' : 'fleet'
     const setView = (v) => setParams(v === 'fleet' ? {} : { view: v }, { replace: true })
 
     const statusFn = useCallback(() => apiGet('/odoo/status'), [])
@@ -148,9 +149,11 @@ export default function OdooSyncPage() {
                         <div className="stack">
                             <div><Seg value={view} onChange={setView} options={[
                                 { key: 'fleet', label: `Fleet differences${s.total ? ` (${s.total})` : ''}` },
-                                { key: 'customers', label: `Customers and sites${plan?.pending?.total ? ` (${plan.pending.total})` : ''}` },
+                                { key: 'sites', label: 'Sites' },
+                                { key: 'customers', label: `Customers${plan?.pending?.total ? ` (${plan.pending.total})` : ''}` },
                                 ...(showMoney ? [{ key: 'prices', label: `Subscriptions and prices${linksTodo ? ` (${linksTodo})` : ''}` }] : []),
                             ]} /></div>
+                            {view === 'sites' && <SiteSetupPanel isAdmin={user?.role === 'admin'} onChanged={() => Promise.all([refetchDiff(), refetchPlan(), refetchLinks()])} />}
                             {view === 'customers' && <CustomersPanel plan={plan?.enabled ? plan : null} canApply={canSync} onChanged={() => Promise.all([refetchPlan(), refetchDiff(), refetchStatus()])} />}
                             {view === 'customers' && <JobNamesPanel canApply={canSync} />}
                             {view === 'prices' && <LinksPanel review={links?.enabled ? links : null} canApply={canSync} onChanged={() => Promise.all([refetchLinks(), refetchDiff(), refetchPlan()])} />}

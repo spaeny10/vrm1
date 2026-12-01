@@ -25,6 +25,7 @@ export * from './db/rentals.js';
 export * from './db/registry.js';
 export * from './db/helpdesk.js';
 export * from './db/odoo.js';
+export * from './db/siteSetup.js';
 export * from './db/assist.js';
 export * from './db/ask.js';
 export * from './db/routerClients.js';

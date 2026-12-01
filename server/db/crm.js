@@ -4,7 +4,7 @@ export async function getCompanies() {
     if (!pool) return [];
     const result = await pool.query(`
         SELECT c.*, 
-            (SELECT COUNT(*) FROM job_sites WHERE company_id = c.id) as site_count,
+            (SELECT COUNT(*) FROM job_sites WHERE company_id = c.id AND status IS DISTINCT FROM 'archived') as site_count,
             (SELECT COUNT(*) FROM contacts WHERE company_id = c.id) as contact_count
         FROM companies c ORDER BY c.name
     `);

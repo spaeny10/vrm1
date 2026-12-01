@@ -260,13 +260,18 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
         for (const t of trailers) add(t.vrm_site_id);
         if (v) for (const x of vrmExtras.get(v.site_id) || []) add(x.site_id);
 
-        // Job site: wherever an assignment for any of those ids says, else where the rental says
-        const withSite = siteIds.map(id => assignmentById.get(id)).find(a => a?.job_site_id);
+        // Job site: where a person put it (an assignment for any of those ids). A trailer a person took
+        // off its site is on none (Site Unknown), whatever its rental says. Only one nobody has placed
+        // either way is shown where its rental says it was going.
+        const placedRows = siteIds.map(id => assignmentById.get(id)).filter(Boolean);
+        const withSite = placedRows.find(a => a.job_site_id);
+        const takenOff = !withSite && placedRows.some(a => a.manual_override);
         const withGps = siteIds.map(id => assignmentById.get(id)).find(a => a?.latitude != null && a?.longitude != null);
         const rental = trailers.map(t => rentalByTrailer.get(t.id)).find(Boolean) || null;
         let site = withSite ? siteById.get(withSite.job_site_id) || null : null;
         let siteSource = site ? 'gps' : null;
-        if (!site && rental?.job_site_id && siteById.has(rental.job_site_id)) { site = siteById.get(rental.job_site_id); siteSource = 'rental'; }
+        // (an old site that was put away is not where anything is)
+        if (!site && !takenOff && rental?.job_site_id && siteById.has(rental.job_site_id) && siteById.get(rental.job_site_id).status !== 'archived') { site = siteById.get(rental.job_site_id); siteSource = 'rental'; }
 
         // In service = earning or out with a customer. Everything else is the yard.
         const retired = trailer?.status === 'retired';
@@ -303,8 +308,8 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
         if (placement === 'unplaced' && (v || r)) {
             issues.push({
                 type: 'unplaced', unit, trailer_id: trailer?.id ?? null, site_id: siteId, minor: true,
-                detail: `"${unit}" has no job site and no rental, so it is treated as being in the yard.`,
-                fix: 'If it is out with a customer, assign it to that site or create its rental.',
+                detail: `"${unit}" is on no site (Site Unknown) and has no rental, so it is treated as being in the yard.`,
+                fix: 'Put it on its site from the Sites page, or in the yard if that is where it is.',
             });
         }
         if (shop && !retired && trailer && trailer.status !== 'maintenance' && !rental) {

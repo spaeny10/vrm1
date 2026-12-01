@@ -43,6 +43,7 @@ mock.module('../db.js', {
         getRentals: async () => [{ id: 1, trailer_id: 306, job_site_id: AUSTIN, status: 'billing' }],
         getRentalCountsByTrailer: async () => new Map([[306, 1]]),
         getSetting: async () => null, getDailyEnergy: async () => [], getMaintenanceStatsBySite: async () => [],
+        getOdooRecords: async () => [], getSiteSubscriptions: async () => [],
     },
 });
 mock.module('./alerts.js', { namedExports: { computeAlerts: () => [] } });

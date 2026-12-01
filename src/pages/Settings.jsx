@@ -4,7 +4,7 @@ import { DndContext, DragOverlay, PointerSensor, useDraggable, useDroppable, use
 import { useApiPolling } from '../hooks/useApiPolling'
 import {
     apiGet, apiPut, changePassword, fetchSettings, updateSettings, purgeData, updateSolarScoreSettings, updateFleetRules,
-    fetchJobSites, fetchBoardTrailers, reclusterJobSites, assignTrailer,
+    fetchJobSites, fetchBoardTrailers, apiPost,
     fetchUsers, createUserAccount, updateUserAccount, deleteUserAccount, resetUserPassword,
     fetchCustomerSiteAccess, updateCustomerSiteAccess,
     fetchGpsTrailers, refreshGps, fetchUnlinkedIc2Devices, linkIc2Device,
@@ -1012,33 +1012,14 @@ function FleetRulesTab() {
 // ------------------------------------------------------------
 // GPS & devices
 // ------------------------------------------------------------
-function GpsTab({ isAdmin }) {
-    const toast = useToast()
+function GpsTab() {
     const boardFn = useCallback(() => fetchBoardTrailers(), [])
     const sitesFn = useCallback(() => fetchJobSites(), [])
     const board = useApiPolling(boardFn, 60000)
     const sites = useApiPolling(sitesFn, 120000)
-    const [confirmPlace, setConfirmPlace] = useState(false)
-    const [placing, setPlacing] = useState(false)
 
     const trailers = useMemo(() => (board.data?.trailers || []).filter(t => t.site_id != null), [board.data])
     const unassigned = trailers.filter(t => !t.site)
-
-    const place = async () => {
-        setPlacing(true)
-        try {
-            const r = await reclusterJobSites()
-            if (r.success === false) throw new Error(r.error || 'Placement failed')
-            if (!r.trailers) toast.info('Every trailer with GPS already has a site. Nothing to place.')
-            else toast.success(`Placed ${plural(r.trailers, 'trailer')} at ${plural(r.jobSites, 'site')} (${r.created} new, ${r.updated} existing)`)
-            setConfirmPlace(false)
-            board.refetch()
-            sites.refetch()
-        } catch (err) {
-            toast.error(err.message)
-        }
-        setPlacing(false)
-    }
 
     return (
         <div className="stack">
@@ -1050,12 +1031,11 @@ function GpsTab({ isAdmin }) {
                 </span>
             </div>
 
-            <Card title="Place unassigned trailers" meta={board.data ? plural(unassigned.length, 'trailer') + ' without a site' : null}
-                actions={isAdmin ? <button className="btn sm" onClick={() => setConfirmPlace(true)} disabled={!board.data}>Place unassigned trailers</button> : null}>
+            <Card title="Placing trailers" meta={board.data ? plural(unassigned.length, 'trailer') + ' on no site' : null}>
                 <p className="muted">
-                    Groups trailers that have no site by GPS (within 300 m of each other) and puts them at a matching site, creating one if needed.
-                    It only touches trailers without a site. Trailers already at a site, including ones you moved by hand, stay where they are.
-                    {!isAdmin && ' Ask an admin to run it.'}
+                    A trailer is on the site a person put it on. OMNI does not make sites or move trailers from GPS:
+                    sites are created on the <Link className="link" to="/sites">Sites</Link> page from an active Odoo subscription, and trailers on no site are listed there as Site Unknown.
+                    Drag a trailer below to move it; drop it on Site Unknown to take it off its site.
                 </p>
             </Card>
 
@@ -1063,12 +1043,6 @@ function GpsTab({ isAdmin }) {
 
             <GpsCheck />
 
-            {confirmPlace && (
-                <ConfirmModal title="Place unassigned trailers" confirmLabel="Place trailers" busy={placing} onConfirm={place} onClose={() => setConfirmPlace(false)}>
-                    <p>{unassigned.length ? `${plural(unassigned.length, 'trailer')} currently ${unassigned.length === 1 ? 'has' : 'have'} no site.` : 'No trailers appear to be without a site right now.'}</p>
-                    <p className="muted">Trailers with GPS will be grouped and placed at the nearest matching site; new sites are created for clusters with no site nearby. Trailers that already have a site are not moved.</p>
-                </ConfirmModal>
-            )}
         </div>
     )
 }
@@ -1167,14 +1141,16 @@ function TrailerBoard({ trailers, jobSites, loading, onMoved }) {
     const onDragEnd = async ({ active: a, over }) => {
         setActive(null)
         if (!over) return
-        const to = Number(String(over.id).slice(2))
+        // 's:none' is the Site Unknown lane: the trailer comes off its site
+        const raw = String(over.id).slice(2)
+        const to = raw === 'none' ? null : Number(raw)
         const { siteId, from, t } = a.data.current
-        if (to === from) return
-        const dest = jobSites.find(js => js.id === to)
+        if (to === (from === 'none' ? null : from)) return
+        const dest = to == null ? null : jobSites.find(js => js.id === to)
         setMoves(m => ({ ...m, [siteId]: to }))
         try {
-            await assignTrailer(to, siteId)
-            toast.success(`${t.unit} moved to ${dest?.name || 'the new site'}`)
+            const r = await apiPost('/trailers/move', { key: t.key, job_site_id: to })
+            toast.success(to == null ? `${t.unit} is on no site now (Site Unknown)` : `${t.unit} moved to ${dest?.name || 'the new site'}${r.rental_moved ? '; its rental went with it' : ''}`)
             await onMoved()
         } catch (err) {
             toast.error(`Couldn't move ${t.unit}: ${err.message}`)
@@ -1190,9 +1166,7 @@ function TrailerBoard({ trailers, jobSites, loading, onMoved }) {
             ) : (
                 <DndContext sensors={sensors} onDragStart={e => setActive(e.active.data.current)} onDragCancel={() => setActive(null)} onDragEnd={onDragEnd}>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 12 }}>
-                        {unassigned.length > 0 && (
-                            <SiteLane site={{ id: 'none', name: 'No site yet' }} trailers={unassigned} activeFrom={active?.from} droppable={false} />
-                        )}
+                        <SiteLane site={{ id: 'none', name: 'Site Unknown' }} trailers={unassigned} activeFrom={active?.from} droppable={canEdit} />
                         {lanes.map(l => <SiteLane key={l.site.id} site={l.site} trailers={l.trailers} activeFrom={active?.from} />)}
                     </div>
                     <DragOverlay>

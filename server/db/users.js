@@ -103,7 +103,7 @@ export async function getCustomerSiteAccess(userId) {
         `SELECT csa.*, js.name as job_site_name, js.status, js.address
          FROM customer_site_access csa
          JOIN job_sites js ON csa.job_site_id = js.id
-         WHERE csa.user_id = $1
+         WHERE csa.user_id = $1 AND js.status IS DISTINCT FROM 'archived'
          ORDER BY js.name`,
         [userId]
     );

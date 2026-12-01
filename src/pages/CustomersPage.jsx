@@ -6,12 +6,13 @@ import { useWorkspace } from '../components/WorkspaceProvider'
 import { useToast } from '../components/ToastProvider'
 import {
     fetchCompanies, createCompany, updateCompanyApi, fetchContacts, createContact, updateContactApi, deleteContactApi,
-    fetchJobSites, createJobSite, updateJobSite, fetchSiteContacts, assignContact, inviteContactToPortal, fetchRentals,
+    fetchJobSites, createJobSite, updateJobSite, fetchSiteContacts, assignContact, inviteContactToPortal, fetchRentals, apiGet,
 } from '../api/vrm'
 import { Page, Card, DataTable, Search, Field, Modal, Drawer, Badge, Empty, Loading, KV, Icon } from '../ui'
 import { fmtMoney, plural } from '../ui/format'
 import { RentalStatusBadge, pricingLabel } from '../components/RentalLifecycle'
 import CustomerReportModal from '../components/CustomerReportModal'
+import { NewSiteModal } from '../components/sites/SiteTools'
 
 const ON_RENT = new Set(['billing', 'called_off'])
 const EMPTY_COMPANY = { name: '', address: '', city: '', state: '', zip: '', notes: '' }
@@ -183,6 +184,10 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
     const [inviteFor, setInviteFor] = useState(null)
     const [inviteResult, setInviteResult] = useState(null)
     const [siteForm, setSiteForm] = useState(null)
+    // With Odoo connected a site is made from one of the customer's active subscriptions
+    const [fromOdoo, setFromOdoo] = useState(false)
+    const [newSite, setNewSite] = useState(false)
+    useEffect(() => { apiGet('/site-subscriptions/free').then(d => setFromOdoo(!!d.enabled)).catch(() => { }) }, [])
     const [linking, setLinking] = useState(false)
     const [busy, setBusy] = useState(false)
     const [reporting, setReporting] = useState(false)
@@ -358,8 +363,9 @@ function CustomerDrawer({ company, allSites, rentals, canEdit, isAdmin, hideMone
             <Section title="Sites" count={sites.length}
                 action={canEdit && !siteForm && !linking && <>
                     {unlinked.length > 0 && <button className="btn ghost sm" onClick={() => setLinking(true)}>Link existing</button>}
-                    <button className="btn sm" onClick={() => setSiteForm({ name: '', address: '' })}><Icon name="plus" />New site</button>
+                    <button className="btn sm" onClick={() => (fromOdoo ? setNewSite(true) : setSiteForm({ name: '', address: '' }))}><Icon name="plus" />New site</button>
                 </>}>
+                {newSite && <NewSiteModal partnerId={company.odoo_partner_id ?? -1} onClose={() => setNewSite(false)} onCreated={() => { setNewSite(false); onChanged() }} />}
                 {siteForm && (
                     <div style={formBoxStyle} className="form">
                         <Field label="Site name">

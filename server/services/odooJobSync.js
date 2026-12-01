@@ -9,30 +9,57 @@
 // ============================================================
 import { ODOO_TRAILER_MODEL, ODOO_RENTAL_PRODUCT } from '../config.js';
 import {
-    getOdooRecords, getJobSites, getCompaniesForOdoo, setSiteOdooJob, getUnplacedTickets, getMarkedOpenTickets,
+    getOdooRecords, getJobSites, getCompaniesForOdoo, setSiteOdooJob, getUnplacedTickets, getMarkedOpenTickets, getSiteSubscriptions, getSetting,
     updateTicket, insertTicketMessage, insertAuditLog,
 } from '../db.js';
 import { buildTrailerBoard } from './board.js';
 import { buildSubscriptions } from './odooMatch.js';
-import { siteJobs, matchRequestToJob } from './odooJobs.js';
+import { siteJobs, matchRequestToJob, listJobs } from './odooJobs.js';
+import { SETUP_SETTING } from './siteSetup.js';
 
 export const JOB_NAMES_SETTING = 'odoo_job_names';
 const SITE_MARK = 'odoo-job-site';
 const CUSTOMER_MARK = 'odoo-job-customer';
 
+// Which job each site is, read off the subscriptions people have put on it (no guessing)
+export function jobsOnSites(subs, sites, siteOrders) {
+    const jobs = listJobs(subs);
+    const jobByOrder = new Map(jobs.map(j => [j.order_id, j]));
+    const siteById = new Map(sites.map(s => [s.id, s]));
+    const bySite = new Map();
+    for (const x of siteOrders) {
+        const j = jobByOrder.get(x.odoo_order_id), site = siteById.get(x.job_site_id);
+        if (!j || !site) continue;
+        if (!bySite.has(site.id)) bySite.set(site.id, { site, jobs: [] });
+        bySite.get(site.id).jobs.push({ order_id: j.order_id, order_name: j.order_name, ref: j.ref, customer_id: j.customer_id, customer_name: j.customer_name, how: 'site' });
+    }
+    const placed = new Set([...bySite.values()].flatMap(s => s.jobs.map(j => j.order_id)));
+    return {
+        sites: [...bySite.values()].map(({ site, jobs: list }) => ({
+            site_id: site.id, site_name: site.name, jobs: list,
+            job_name: [...new Set(list.map(j => j.ref))].join(' · '), order_names: [...new Set(list.map(j => j.order_name))].join(', '),
+        })).sort((a, b) => a.site_name.localeCompare(b.site_name, undefined, { numeric: true })),
+        ambiguous: [],
+        unplaced: jobs.filter(j => !placed.has(j.order_id)).map(j => ({ order_id: j.order_id, order_name: j.order_name, ref: j.ref, customer_id: j.customer_id, customer_name: j.customer_name, how: null })),
+    };
+}
+
 // What following Odoo's job names would change right now
 export async function buildJobPlan() {
-    const [orders, lines, plans, partners, vehicles, sites, rows, companies, tickets, placed] = await Promise.all([
+    const [orders, lines, plans, partners, vehicles, sites, rows, companies, tickets, placed, siteOrders, setup] = await Promise.all([
         getOdooRecords('sale.order'), getOdooRecords('sale.order.line'), getOdooRecords('sale.subscription.plan'),
         getOdooRecords('res.partner'), getOdooRecords('fleet.vehicle'),
         getJobSites(), buildTrailerBoard(), getCompaniesForOdoo(), getUnplacedTickets(), getMarkedOpenTickets(SITE_MARK),
+        getSiteSubscriptions(), getSetting(SETUP_SETTING, null),
     ]);
     const subs = buildSubscriptions({ orders, lines, plans, partners, productName: ODOO_RENTAL_PRODUCT }).filter(s => !s.ended);
-    const found = siteJobs({ subs, rows, vehicles, partners, sites, companies, modelName: ODOO_TRAILER_MODEL });
+    // Once sites are made from subscriptions a site's name is its own, set by a person: Odoo's
+    // reference no longer renames anything, and which job a site is comes from its subscriptions.
+    const found = setup ? jobsOnSites(subs, sites, siteOrders) : siteJobs({ subs, rows, vehicles, partners, sites, companies, modelName: ODOO_TRAILER_MODEL });
 
     const wanted = new Map(found.sites.map(s => [s.site_id, s]));
     const changes = [];
-    for (const s of sites) {
+    for (const s of setup ? [] : sites) {
         const w = wanted.get(s.id);
         const name = w?.job_name || null, order = w?.order_names || null;
         if ((s.odoo_job_name || null) !== name || (s.odoo_order_name || null) !== order) {

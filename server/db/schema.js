@@ -967,6 +967,18 @@ export async function applySchema(client) {
         suggestion JSONB
       )
     `);
+        // A site is a job somebody is paying for: the Odoo rental subscriptions it carries.
+        // A subscription is on one site only; people put it there (services/sites.js).
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS job_site_subscriptions (
+        odoo_order_id INTEGER PRIMARY KEY,
+        job_site_id INTEGER NOT NULL REFERENCES job_sites(id) ON DELETE CASCADE,
+        odoo_order_name TEXT,
+        added_by TEXT,
+        added_at BIGINT NOT NULL
+      )
+    `);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_job_site_subscriptions_site ON job_site_subscriptions(job_site_id)`);
         console.log('  ✓ Odoo mirror tables ready');
 
         // Default retention: 90 days

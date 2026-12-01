@@ -27,7 +27,10 @@ export async function buildCustomerPlan() {
     const modelName = ODOO_TRAILER_MODEL;
     const customers = planCustomers({ partners, vehicles, orders, companies, contacts, modelName });
     const trailers = planTrailerLinks({ rows, vehicles, modelName });
-    const sites_ = planSiteCustomers({ rows, vehicles, partners, sites, modelName });
+    // Site customers are no longer filled in from where trailers stand: a site has the customer of
+    // the subscription a person made it from. What is still reported is which sites two customers share.
+    const found = planSiteCustomers({ rows, vehicles, partners, sites, modelName });
+    const sites_ = { ...found, assign: [] };
     const pending = {
         ...customers.summary,
         trailers_link: trailers.filter(t => t.link).length,

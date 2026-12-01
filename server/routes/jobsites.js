@@ -1,9 +1,12 @@
-import { runClustering, forwardGeocode } from '../clustering.js';
-import { assignContactToSite, assignTrailerToJobSite, deleteJobSite, deleteSiteNote, getCompanies, getJobSite, getJobSites, getNoteReaders, getNotesByTrailer, getReplies, getSiteContacts, getSiteNote, getSiteNotes, getTrailerAssignments, getTrailersByJobSite, getUsers, insertAuditLog, insertJobSite, insertNotification, insertSiteNote, markNoteRead, removeContactFromSite, togglePinNote, updateJobSite, updateSiteNote, getCompany, syncContactPortalSite } from '../db.js';
+import { forwardGeocode } from '../clustering.js';
+import { ODOO_ENABLED } from '../config.js';
+import { buildSitePlan, runSiteSetup, setupState, createSite, attachSubscription, detachSubscription, moveTrailer, unknownTrailers } from '../services/sites.js';
+import { siteSubscriptions } from '../services/siteSubs.js';
+import { buildTrailerBoard } from '../services/board.js';
+import { assignContactToSite, deleteJobSite, deleteSiteNote, getCompanies, getJobSite, getJobSites, getNoteReaders, getNotesByTrailer, getReplies, getSiteContacts, getSiteNote, getSiteNotes, getTrailerAssignments, getTrailersByJobSite, getUsers, insertAuditLog, insertJobSite, insertNotification, insertSiteNote, markNoteRead, removeContactFromSite, togglePinNote, updateJobSite, updateSiteNote, getCompany, syncContactPortalSite } from '../db.js';
 import { sendMentionNotification } from '../email.js';
 import { hasVrmData } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
-import { checkGeofences } from '../services/geofence.js';
 import { dbAvailable, geofenceAlerts, pepwaveCache, snapshotCache } from '../state.js';
 
 export function registerJobsitesRoutes(app) {
@@ -11,7 +14,8 @@ export function registerJobsitesRoutes(app) {
 // GET all job sites with aggregated live metrics
 app.get('/api/job-sites', async (req, res) => {
     try {
-        const jobSites = await getJobSites();
+        // Old sites that were put away are left out unless asked for
+        const jobSites = (await getJobSites()).filter(s => req.query.archived || s.status !== 'archived');
         const assignments = await getTrailerAssignments();
         const companies = await getCompanies();
         const companyMap = new Map(companies.map(c => [c.id, c.name]));
@@ -176,6 +180,16 @@ app.delete('/api/job-sites/:id', requireRole('admin'), async (req, res) => {
 // POST new job site
 app.post('/api/job-sites', requireRole('admin', 'technician'), async (req, res) => {
     try {
+        const actor = req.user ? req.user.display_name : 'system';
+        // A site is a job somebody is paying for: it is made from a live Odoo rental subscription,
+        // named by its Customer Reference unless a name is given. (The yard is the exception.)
+        if (ODOO_ENABLED && !req.body.is_headquarters) {
+            if (!req.body.odoo_order_id) return res.status(400).json({ success: false, error: 'Choose the Odoo subscription this site is for. A site is made from an active rental subscription.' });
+            const geo = req.body.address ? await forwardGeocode(req.body.address) : null;
+            const made = await createSite({ order_id: req.body.odoo_order_id, name: req.body.name, address: req.body.address, ...(geo || {}) }, actor);
+            if (made.error) return res.status(made.status || 400).json({ success: false, error: made.error, site_id: made.site_id });
+            return res.status(201).json({ success: true, job_site: made.site });
+        }
         const { name } = req.body;
         if (!name) return res.status(400).json({ success: false, error: 'Name is required' });
         // Sites belong to customers: a company is required (HQ is the exception)
@@ -190,7 +204,6 @@ app.post('/api/job-sites', requireRole('admin', 'technician'), async (req, res) 
         }
         const created = await insertJobSite(site);
         if (!created) return res.status(500).json({ success: false, error: 'Could not create job site' });
-        const actor = req.user ? req.user.display_name : 'system';
         insertAuditLog('site', created.id, 'site_created', { name: created.name, uid: created.uid }, actor).catch(() => { });
         res.status(201).json({ success: true, job_site: created });
     } catch (err) {
@@ -447,12 +460,87 @@ app.post('/api/job-sites/:id/assign', requireRole('admin', 'technician'), async 
     try {
         const { site_id } = req.body;
         if (!site_id) return res.status(400).json({ success: false, error: 'site_id required' });
-
-        const result = await assignTrailerToJobSite(site_id, parseInt(req.params.id), true);
-        if (!result) return res.status(404).json({ success: false, error: 'Trailer assignment not found' });
-        res.json({ success: true, assignment: result });
+        const row = (await buildTrailerBoard()).find(r => r.site_id === Number(site_id) || (r.site_ids || []).includes(Number(site_id)));
+        if (!row) return res.status(404).json({ success: false, error: 'Trailer not found' });
+        const moved = await moveTrailer({ key: row.key, job_site_id: parseInt(req.params.id) }, req.user ? req.user.display_name : 'system');
+        if (moved.error) return res.status(moved.status || 400).json({ success: false, error: moved.error });
+        res.json({ success: true, ...moved });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// A person moves a trailer: to a site, to the yard, or to no site (job_site_id null: Site Unknown).
+// Its open rental goes with it to a site.
+app.post('/api/trailers/move', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        if (req.body?.key == null) return res.status(400).json({ success: false, error: 'key required' });
+        const moved = await moveTrailer({ key: req.body.key, job_site_id: req.body.job_site_id ?? null }, req.user ? req.user.display_name : 'system');
+        if (moved.error) return res.status(moved.status || 400).json({ success: false, error: moved.error });
+        res.json({ success: true, ...moved });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Trailers on no site, each with the site its subscription points to when OMNI can tell
+app.get('/api/trailers/unplaced', async (req, res) => {
+    try {
+        res.json({ success: true, trailers: await unknownTrailers() });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// Live subscriptions that are on no site yet: what a new site can be made from
+app.get('/api/site-subscriptions/free', async (req, res) => {
+    try {
+        const s = await siteSubscriptions();
+        res.json({ success: true, enabled: s.enabled, subscriptions: s.free });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/job-sites/:id/subscriptions', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        const r = await attachSubscription(parseInt(req.params.id), req.body?.odoo_order_id, req.user ? req.user.display_name : 'system');
+        if (r.error) return res.status(r.status || 400).json({ success: false, error: r.error });
+        res.status(201).json({ success: true, ...r });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.delete('/api/job-sites/:id/subscriptions/:orderId', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        const r = await detachSubscription(parseInt(req.params.id), parseInt(req.params.orderId), req.user ? req.user.display_name : 'system');
+        if (r.error) return res.status(r.status || 400).json({ success: false, error: r.error });
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// The one-time setup: sites from Odoo's subscriptions, trailers on the site their subscription
+// is for, everything else to Site Unknown. Shown first; a person starts it; it runs once.
+app.get('/api/site-setup', async (req, res) => {
+    try {
+        if (!ODOO_ENABLED) return res.json({ success: true, enabled: false });
+        const done = await setupState();
+        res.json({ success: true, enabled: true, done, plan: done ? null : await buildSitePlan() });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post('/api/site-setup/run', requireRole('admin'), async (req, res) => {
+    try {
+        const r = await runSiteSetup(req.user ? req.user.display_name : 'system');
+        geofenceAlerts.clear();
+        res.json({ success: true, ...r });
+    } catch (err) {
+        res.status(400).json({ success: false, error: err.message });
     }
 });
 
@@ -462,12 +550,8 @@ app.post('/api/job-sites/recluster', requireRole('admin'), async (req, res) => {
         if (!dbAvailable) {
             return res.json({ success: false, error: 'Database not connected' });
         }
-        const threshold = parseInt(req.body?.threshold) || 300;
-        const result = await runClustering(threshold);
-        // Clear stale geofence alerts — assignments/coordinates may have changed
-        geofenceAlerts.clear();
-        checkGeofences().catch(err => console.error('  Post-recluster geofence check failed:', err.message));
-        res.json({ success: true, ...result });
+        // Sites are made by people from Odoo subscriptions, and trailers are placed by people
+        res.status(410).json({ success: false, error: 'OMNI no longer makes sites or places trailers from GPS. Create sites and move trailers on the Sites page.' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }
