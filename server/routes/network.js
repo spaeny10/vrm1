@@ -2,6 +2,9 @@ import { getPepwaveDailyUsage, getPepwaveHistory } from '../db.js';
 import { dbAvailable, lastIc2Poll, offlineTimestamps, pepwaveCache } from '../state.js';
 import { rosterEntryForRouter } from '../services/roster.js';
 import { parseDeviceTime } from '../lib/util.js';
+import { requireRole } from '../middleware/auth.js';
+import { ic2Fetch } from '../services/ic2Client.js';
+import { IC2_ORG_ID, IC2_GROUP_ID } from '../config.js';
 
 export function registerNetworkRoutes(app) {
 
@@ -29,6 +32,17 @@ app.get('/api/fleet/network', (req, res) => {
         last_poll: lastIc2Poll,
         device_count: records.length,
     });
+});
+
+// What InControl says is connected to the routers right now, as it comes (admin only): for checking
+// what the client list looks like on this fleet. ?inactive=1 includes clients no longer connected.
+app.get('/api/debug/ic2-clients', requireRole('admin'), async (req, res) => {
+    try {
+        const data = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/client${req.query.inactive ? '?show_inactive=true' : ''}`);
+        res.json(data);
+    } catch (err) {
+        res.status(502).json({ error: err.message });
+    }
 });
 
 // Debug: check bandwidth data source for a specific device
