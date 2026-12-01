@@ -1,6 +1,7 @@
 import { SITES_CACHE_TTL, VRM_USER_ID } from '../config.js';
 import { getHistory } from '../db.js';
 import { vrmFetch } from '../services/vrmClient.js';
+import { requireRole } from '../middleware/auth.js';
 import { dbAvailable, pepwaveCache, setSitesCache, sitesCache, sitesCacheTime } from '../state.js';
 
 export function registerSitesRoutes(app) {
@@ -32,6 +33,16 @@ app.get('/api/sites', async (req, res) => {
     } catch (err) {
         console.error('Error fetching sites:', err.message);
         res.status(500).json({ error: err.message });
+    }
+});
+
+// VRM's installation list with its optional fields (timezone, last data, live readings), as it comes.
+// Admin only: for checking what VRM reports about each Cerbo.
+app.get('/api/debug/vrm-installations', requireRole('admin'), async (req, res) => {
+    try {
+        res.json(await vrmFetch(`/users/${VRM_USER_ID}/installations?extended=1`));
+    } catch (err) {
+        res.status(502).json({ error: err.message });
     }
 });
 
