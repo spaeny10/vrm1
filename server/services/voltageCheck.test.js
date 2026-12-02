@@ -92,3 +92,15 @@ test("a monitor that is out is left out of what is read: the Cerbo's own voltage
     assert.equal(readableRecords(ok).records.length, ok.length);
     assert.equal(readableRecords(ok).check.issue, null);
 });
+
+test('where the Cerbo runs the charger, the charger only repeats the BMS voltage: nothing is judged', () => {
+    // Trailer 5020, charging at 35 A: the shunt measures 26.96 V, the BMS says 26.2 V, and the charger and
+    // the Cerbo both report the BMS's number. Read as three witnesses, the shunt looked like the odd one out.
+    const recs = [rec('Battery Monitor', 279, 'V', 26.96), rec('Battery Monitor', 512, 'V', 26.2), rec('Solar Charger', 288, 'ScV', 26.2), rec('Solar Charger', 288, 'ScS', 252), rec('System overview', 0, 'bv', 26.2)];
+    assert.equal(checkBatteryVoltage(recs, 35.7), null);
+    assert.equal(readableRecords(recs).records.length, recs.length);
+    // the same readings without external control are still caught
+    assert.equal(checkBatteryVoltage(recs.map(r => r.code === 'ScS' ? { ...r, rawValue: 3 } : r), 35.7).issue, 'monitor_out');
+    // DVCC switched on, charger state not yet sent
+    assert.equal(checkBatteryVoltage([...recs.filter(r => r.code !== 'ScS'), rec('Gateway', 0, 'bol', 1)], 35.7), null);
+});

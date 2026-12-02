@@ -95,8 +95,8 @@ export async function pollAllSites() {
                     const loadCurrent = extractDiagValue(records, 'IL');
                     const loadState = extractDiagValue(records, 'LOAD');
                     // Which battery this is and what it says about itself (services/battery.js)
-                    const battery = readBattery(records);
-                    noteBatteryBuild(site.name, battery.build);
+                    const battery = readBattery(records, allRecords);
+                    if (battery.build) noteBatteryBuild(site.name, battery.build);
                     // The names VRM really uses: the charger's lifetime counter, its error, how it is tracking,
                     // and alarms the battery or charger has raised itself
                     const lifetimeYieldKwh = extractDiagValue(records, 'H19') ?? extractDiagValue(records, 'YU');
@@ -132,7 +132,7 @@ export async function pollAllSites() {
                     // is what VRM shows). On the standard build it is OMNI's own, from the pack voltage, with the BMS's
                     // figure kept beside it.
                     const reportedSoc = extractDiagValue(records, 'bs') ?? extractDiagValue(records, 'SOC');
-                    const measuredSoc = monitorOut ? null : battery.measured_soc;
+                    const measuredSoc = battery.measured_soc;
                     // With the monitor out nothing measures the battery's current. Solar is the most that can be going
                     // in, so it bounds how fast the figure may rise. A figure worked out from the other voltage is not carried on.
                     const sameSource = !!before && (before.voltage_check?.issue === 'monitor_out') === monitorOut;

@@ -28,7 +28,7 @@ test('the standard build keeps OMNI\'s own percentage: nothing measured is offer
     assert.equal(b.system_soc, 35);
     // a shunt on a standard battery (Trailer 577) does not make it the new build
     assert.equal(readBattery([...bmv(95.5), ...bms(99), ...system(99)]).build, 'standard');
-    assert.equal(readBattery([]).build, 'standard');
+    assert.equal(readBattery([]).build, null);                 // nothing listed, nothing claimed
 });
 
 test('a shunt nobody set up reads 100% while the battery is at 34%: said, and not used', () => {
@@ -74,4 +74,18 @@ test('VRM\'s hourly percentages, one per hour, with anything that is not a perce
     const hours = hourlySoc([[h0 * H, 47.2], [(h0 + 1) * H + 120000, 52.04], [(h0 + 2) * H, null], [(h0 + 3) * H, 140], ['x', 50], [(h0 + 1) * H + 900000, 53]]);
     assert.deepEqual(hours, [[h0, 47.2], [h0 + 1, 53]]);          // the later figure in an hour stands
     assert.deepEqual(hourlySoc(), []);
+});
+
+test('Trailer 5015: the BMS stopped talking to the Cerbo; the build is still known and the Cerbo\'s figure is shown', () => {
+    const old = (code, v) => ({ ...rec('Battery Monitor', 512, code, v), timestamp: T - 1291852 });
+    const listed = [...bmv(99.8), ...system(99.8), old('V', 26.6), old('SOC', 0), old('mon', 2), old('mcV', 3.3)];
+    const live = listed.filter(r => r.timestamp === T);
+    const b = readBattery(live, listed);
+    assert.equal(b.build, 'new');
+    assert.equal(b.bms, null);
+    assert.equal(b.measured_soc, 99.8);
+    assert.equal(b.bms_silent_since, (T - 1291852) * 1000);
+    // nothing listed that tells the build: nothing is claimed
+    assert.equal(readBattery(bmv(80), bmv(80)).build, null);
+    assert.equal(readBattery([...bms(40), ...system(40)]).bms_silent_since, null);
 });

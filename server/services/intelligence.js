@@ -487,6 +487,7 @@ export function computeTechStatus(siteId, alertsMap) {
     const voltageIssue = voltageIssueText(snapshot.voltage_check);
     if (voltageIssue) watchReasons.push(voltageIssue);
     watchReasons.push(...batteryFindings(snapshot.battery).watch);
+    if (snapshot.battery?.bms_silent_since) watchReasons.push(`Battery BMS stopped reporting to the Cerbo ${formatAge(Date.now() - snapshot.battery.bms_silent_since)} ago; the percentage is the shunt's`);
 
     // SOC declining > 2%/day (but not yet critical-imminent)
     if (socTrend && socTrend.declining && socTrend.slopePerDay < -2) {

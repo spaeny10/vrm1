@@ -38,6 +38,12 @@ export function checkBatteryVoltage(records = [], currentA = null) {
     if (mon == null) return null;
     const chargers = records.filter(r => r.code === 'ScV' && num(r) != null);
     if (!chargers.length) return null;
+    // Where the Cerbo runs the charger (DVCC, charge state "external control") it hands the charger the
+    // battery voltage to work to, and the charger reports that figure back. The charger is then no witness
+    // of its own: it and the Cerbo's system voltage are both the BMS's number, and a shunt that disagrees
+    // with them may be the only one measuring. Nothing is judged on such a system.
+    const dvcc = num(records.find(r => r.Device === 'Gateway' && r.code === 'bol')) === 1;
+    if (dvcc || records.some(r => r.code === 'ScS' && num(r) === 252)) return null;
     // with more than one charger, the one that agrees best: only a monitor at odds with all of them is at odds
     const chgRec = chargers.reduce((best, r) => Math.abs(num(r) - mon) < Math.abs(num(best) - mon) ? r : best);
     const chg = num(chgRec);

@@ -27,7 +27,9 @@ export const SHUNT_OUT_OF_STEP = 15;       // points between the shunt and the B
 const ALARM_CODES = new Set(['AL', 'AH', 'ALT', 'AHT', 'ACI', 'AHC', 'AHD', 'AHCT', 'ALCT', 'AIE', 'AHCV', 'AM']);
 
 // records: a Cerbo's current readings (after liveRecords / readableRecords)
-export function readBattery(records = []) {
+// listed:  everything VRM lists for it, stale or not. Which build it is shows there even when the BMS has
+//          stopped talking to the Cerbo (Trailer 5015's had been silent fifteen days).
+export function readBattery(records = [], listed = records) {
     const byInstance = new Map();
     for (const r of records) {
         if (r.Device !== 'Battery Monitor') continue;
@@ -49,17 +51,22 @@ export function readBattery(records = []) {
     } : null;
     const shunt = shuntRecs ? { instance: shuntInstance, soc: get(shuntRecs, 'SOC'), capacity_ah: get(shuntRecs, 'ca'), consumed_ah: get(shuntRecs, 'CE') } : null;
     // The new build's BMS says how many of its modules are online; the standard one never does
-    const build = bms && bms.modules_online != null ? 'new' : 'standard';
+    // null when VRM lists no BMS at all: then nothing is known from here
+    const listedBms = listed.filter(r => r.Device === 'Battery Monitor' && BMS_ONLY.has(r.code));
+    const build = listedBms.some(r => r.code === 'mon') ? 'new' : listedBms.length ? 'standard' : null;
+    // The BMS is listed but no longer current, while something else (the shunt) still measures the battery
+    const bmsSilentSince = !bms && listedBms.length && records.some(r => r.Device === 'Battery Monitor' && r.code === 'V')
+        ? Math.max(0, ...listedBms.map(r => Number(r.timestamp) || 0)) * 1000 || null : null;
     // The Cerbo's own battery figure (its "active battery service"): what VRM shows
     const system = num(records.find(r => r.code === 'bs' && r.Device !== 'Gateway'));
-    const measured = build === 'new' ? (system ?? bms.soc ?? null) : null;
+    const measured = build === 'new' ? (system ?? bms?.soc ?? null) : null;
     const apart = shunt?.soc != null && bms?.soc != null ? Math.abs(shunt.soc - bms.soc) : null;
 
     const alarms = records.filter(r => r.Device !== 'Gateway' && ALARM_CODES.has(r.code) && num(r) === 2)
         .map(r => String(r.description || r.code).replace(/\s*alarm$/i, '').trim());
     const err = records.find(r => r.code === 'ScERR');
     return {
-        build, bms, shunt, system_soc: system,
+        build, bms, shunt, system_soc: system, bms_silent_since: bmsSilentSince,
         measured_soc: measured != null ? Math.round(measured * 10) / 10 : null,
         // a shunt nobody has set up counts down from 100% whatever the battery holds
         shunt_out_of_step: build === 'new' && apart != null && apart >= SHUNT_OUT_OF_STEP ? { shunt: shunt.soc, bms: bms.soc } : null,
