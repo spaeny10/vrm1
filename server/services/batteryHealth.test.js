@@ -82,3 +82,13 @@ test('dates as the database returns them', () => {
     const rows = [24, 25, 26, 27, 28, 29, 30].map(d => ({ date: new Date(2026, 10, d), max_soc: '100', min_soc: '76' }));
     assert.equal(batteryTrend(rows, TODAY).latest_peak.date, '2026-11-30');
 });
+
+test('Trailer 5016 on Dec 2: five days down, then past where it began, is on its way up', () => {
+    // the BMS's own daily peaks; read as a slope, most of the week was falling
+    const t = batteryTrend(nov('24:71 25:70 26:66 27:61 28:57 29:52 30:59').concat([{ date: '2026-12-01', max_soc: 77, min_soc: 54 }]), '2026-12-02');
+    assert.equal(t.trend, 'improving');
+    assert.equal(t.days_until_critical, null);
+    assert.equal(batteryTrendText(t), 'Peak charge is climbing: 77% on Dec 1, up from a low of 52% on Nov 29. It has not reached full in the period shown.');
+    // the day before, it was still lower than it had been
+    assert.equal(batteryTrend(nov('24:71 25:70 26:66 27:61 28:57 29:52 30:59'), '2026-12-01').trend, 'declining');
+});

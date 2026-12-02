@@ -67,8 +67,10 @@ export function batteryTrend(rows = [], today) {
 
     let trend;
     if (fullDays === recent.length) trend = 'stable';
-    else if (slope <= -MOVING && latest.peak < FULL_SOC) trend = 'declining';
-    else if (slope >= MOVING) trend = 'improving';
+    // Falling means it is lower than it was. A week that fell for five days and then climbed past where it
+    // began (Trailer 5016: 70, 66, 61, 57, 52, 59, 77) is on its way up, whatever most of its days did.
+    else if (slope <= -MOVING && latest.peak < FULL_SOC && latest.peak < high.peak) trend = 'declining';
+    else if (slope >= MOVING || (latest.peak >= high.peak && latest.peak - Math.min(...recent.map(d => d.peak)) >= 10)) trend = 'improving';
     else trend = fullDays === 0 && recentAvg < 90 ? 'below_full' : 'stable';
 
     // A date for running low only while the peak is still coming down: the latest day is the lowest of
