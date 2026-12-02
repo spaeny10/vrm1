@@ -44,7 +44,9 @@ export function chargeStateLabel(v) {
 export function parseDiagnostics(records = []) {
     let ts = 0
     for (const r of records) if (r.timestamp && r.timestamp > ts) ts = r.timestamp
-    const gw = records.find(r => r.Device === 'Gateway' && r.code === 'FW')
+    const gw = records.find(r => r.Device === 'Gateway' && (r.code === 'v' || r.code === 'FW'))
+    // The charger says 0 ("No error") when nothing is wrong
+    const chargerError = diagValue(records, 'ScERR') ? diagText(records, 'ScERR') : null
     return {
         lastData: ts ? ts * 1000 : null,
         soc: diagValue(records, 'SOC') ?? diagValue(records, 'bs'),
@@ -56,14 +58,20 @@ export function parseDiagnostics(records = []) {
         minCell: diagValue(records, 'mcV'),
         maxCell: diagValue(records, 'McV'),
         solarW: diagValue(records, 'ScW') ?? diagValue(records, 'Pdc'),
-        pvVoltage: diagValue(records, 'ScV') ?? diagValue(records, 'PVV'),
+        // the panels' side of the charger (ScV is the battery side)
+        pvVoltage: diagValue(records, 'PVV'),
         yieldToday: diagValue(records, 'YT'),
         yieldYesterday: diagValue(records, 'YY'),
         chargeState: diagText(records, 'ScS') || chargeStateLabel(diagValue(records, 'ScS')),
-        lifetimeYield: diagValue(records, 'H19'),
+        lifetimeYield: diagValue(records, 'H19') ?? diagValue(records, 'YU'),
+        maxPowerToday: diagValue(records, 'MCPT'),
+        mpptMode: diagText(records, 'ScMm'),
+        soh: diagValue(records, 'SOH'),
+        modulesOnline: diagValue(records, 'mon'),
+        modulesOffline: diagValue(records, 'mof'),
         loadW: diagValue(records, 'Pc'),
         alarmReason: diagText(records, 'AR') || (diagValue(records, 'AR') ? String(diagValue(records, 'AR')) : null),
-        errorCode: diagText(records, 'ERR'),
+        errorCode: chargerError || diagText(records, 'ERR'),
         firmware: gw?.formattedValue || gw?.rawValue || null,
     }
 }

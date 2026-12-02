@@ -1,4 +1,4 @@
-import { VRM_USER_ID, TRAILER_SPECS, SITES_CACHE_TTL, batteryFor } from '../config.js';
+import { VRM_USER_ID, TRAILER_SPECS, SITES_CACHE_TTL, batteryFor, noteBatteryBuild } from '../config.js';
 import {
     snapshotCache, pepwaveCache, gpsCache, trailerJobSiteMap, dailyEnergy,
     socStartOfDay, dbAvailable, pgvectorAvailable, sitesCache, sitesCacheTime, setSitesCache, markVrmPollComplete,
@@ -13,6 +13,8 @@ import { estimateSoc } from './soc.js';
 import { readInstallation, shouldRead } from './vrmMeta.js';
 import { liveRecords, goneDevices, misreadSolar } from './diag.js';
 import { readableRecords, confirmVoltageCheck } from './voltageCheck.js';
+import { readBattery, cerboStartedAt } from './battery.js';
+import { backfillMeasuredSoc } from './socBackfill.js';
 import { daysAgo } from '../lib/days.js';
 import { forgetMisreadSolar } from './solarRepair.js';
 import { vrmMeta } from '../state.js';
@@ -92,12 +94,17 @@ export async function pollAllSites() {
                     let dcLoadW = extractDiagValue(records, 'Pc');  // DC load power (watts)
                     const loadCurrent = extractDiagValue(records, 'IL');
                     const loadState = extractDiagValue(records, 'LOAD');
-                    const lifetimeYieldKwh = extractDiagValue(records, 'H19');
-                    const alarmReason = extractDiagValue(records, 'AR');
-                    const errorCode = extractDiagValue(records, 'ERR');
+                    // Which battery this is and what it says about itself (services/battery.js)
+                    const battery = readBattery(records);
+                    noteBatteryBuild(site.name, battery.build);
+                    // The names VRM really uses: the charger's lifetime counter, its error, how it is tracking,
+                    // and alarms the battery or charger has raised itself
+                    const lifetimeYieldKwh = extractDiagValue(records, 'H19') ?? extractDiagValue(records, 'YU');
+                    const alarmReason = battery.alarms.length ? battery.alarms.join(', ') : null;
+                    const errorCode = battery.charger_error;
                     const inverterMode = extractDiagValue(records, 'MODE');
                     const mpptState = extractDiagValue(records, 'MPPT');
-                    const firmwareVersion = extractDiagValue(records, 'FW');
+                    const firmwareVersion = allRecords.find(r => r.Device === 'Gateway' && r.code === 'v')?.rawValue ?? extractDiagValue(records, 'FW');
                     const timeToGoMin = extractDiagValue(records, 'TTG');
 
                     // GPS: IC2 Peplink is the sole source (populated in pollIc2Devices)
@@ -121,12 +128,15 @@ export async function pollAllSites() {
 
                     const vrmTs = extractVrmTimestamp(allRecords);
 
-                    // The percentage: OMNI's own, from the pack voltage. The BMS's figure is kept beside it.
-                    const reportedSoc = extractDiagValue(records, 'SOC') ?? extractDiagValue(records, 'bs');
+                    // The percentage. On the newer build it is the measured one (the Cerbo's own battery figure, which
+                    // is what VRM shows). On the standard build it is OMNI's own, from the pack voltage, with the BMS's
+                    // figure kept beside it.
+                    const reportedSoc = extractDiagValue(records, 'bs') ?? extractDiagValue(records, 'SOC');
+                    const measuredSoc = monitorOut ? null : battery.measured_soc;
                     // With the monitor out nothing measures the battery's current. Solar is the most that can be going
                     // in, so it bounds how fast the figure may rise. A figure worked out from the other voltage is not carried on.
                     const sameSource = !!before && (before.voltage_check?.issue === 'monitor_out') === monitorOut;
-                    const ownSoc = estimateSoc(
+                    const ownSoc = measuredSoc != null ? null : estimateSoc(
                         { voltage: batteryVoltage, powerW: monitorOut ? solarW : battPower, chargeState: extractDiagValue(records, 'ScS') },
                         sameSource && before.soc_from === 'voltage' ? { soc: before.battery_soc, at: before.timestamp } : null,
                         Date.now(), batteryFor(site.name).total_wh);
@@ -136,9 +146,16 @@ export async function pollAllSites() {
                         site_name: site.name,
                         timestamp: Date.now(),
                         vrm_timestamp: vrmTs,
-                        battery_soc: ownSoc ?? reportedSoc,
+                        battery_soc: measuredSoc ?? ownSoc ?? reportedSoc,
                         battery_soc_reported: reportedSoc,
-                        soc_from: ownSoc != null ? 'voltage' : 'bms',
+                        soc_from: measuredSoc != null ? 'measured' : ownSoc != null ? 'voltage' : 'bms',
+                        // The battery itself: build, modules, cells, health, and the shunt beside the BMS
+                        battery,
+                        max_power_today_w: extractDiagValue(records, 'MCPT'),
+                        // how the charger is tracking: 0 off, 1 held back by a voltage or current limit, 2 at the panels' best point
+                        mppt_mode: extractDiagValue(records, 'ScMm'),
+                        pv_voltage: extractDiagValue(records, 'PVV'),
+                        cerbo_started_at: cerboStartedAt(allRecords),
                         battery_voltage: batteryVoltage,
                         battery_current: extractDiagValue(records, 'I') ?? extractDiagValue(records, 'bc'),
                         battery_temp: extractDiagValue(records, 'BT') ?? extractDiagValue(records, 'bT'),
@@ -167,6 +184,9 @@ export async function pollAllSites() {
                     };
 
                     snapshotCache.set(site.idSite, snapshot);
+                    // The first time a trailer is seen to be the newer build, what was stored for it from voltage
+                    // is replaced with the measured figure VRM kept (once, in the background)
+                    if (dbAvailable && snapshot.soc_from === 'measured') backfillMeasuredSoc(site.idSite, site.name).catch(err => console.warn(`  ${site.name}: measured-percentage backfill failed: ${err.message}`));
 
                     // VRM keeps serving a silent Cerbo's last readings. Keep them in
                     // the cache (they tell us how long it has been quiet and what the
@@ -214,6 +234,10 @@ export async function pollAllSites() {
                                     inverter_mode: inverterMode,
                                     reported_soc: reportedSoc,
                                     soc_from: snapshot.soc_from,
+                                    soh: battery.bms?.soh ?? null,
+                                    cell_min_v: battery.bms?.min_cell_v ?? null,
+                                    cell_max_v: battery.bms?.max_cell_v ?? null,
+                                    shunt_soc: battery.shunt?.soc ?? null,
                                 },
                                 raw_solar: {
                                     mppt_state: mpptState,

@@ -78,9 +78,11 @@ export default function TrailerDetail() {
     const intel = intelData?.intelligence || null
 
     // Metrics: live diagnostics first, board row as fallback
-    // The percentage is OMNI's own, worked out from voltage; the BMS's figure is shown beside it, not used
+    // The percentage: the BMS's own measured figure on the newer build; on the standard build OMNI's own,
+    // worked out from voltage, with the BMS's figure shown beside it, not used
     const soc = row?.soc ?? row?.last_soc ?? d.soc
     const bmsSoc = row?.bms_soc ?? d.soc
+    const measured = row?.soc_from === 'measured'
     const solarW = d.solarW ?? row?.solar_w
     // Solar today is OMNI's count since midnight (the board row); the Cerbo's own counter is the fallback
     const yieldToday = row?.yield_today_kwh ?? d.yieldToday
@@ -162,7 +164,7 @@ export default function TrailerDetail() {
             {isVrm ? (
                 <Stats>
                     <Stat label="Battery" value={soc != null ? fmtPct(soc) : '—'} tone={stale ? null : soc != null ? toneOf(socTone(soc)) : null}
-                        hint={lastHint || [d.voltage != null && `from ${Number(d.voltage).toFixed(1)} V`, bmsSoc != null && Math.abs(bmsSoc - (soc ?? bmsSoc)) >= 5 && `BMS says ${Math.round(bmsSoc)}%`, d.current != null && `${d.current > 0 ? 'charging' : d.current < 0 ? 'discharging' : 'idle'} ${Math.abs(d.current).toFixed(1)} A`].filter(Boolean).join(' · ') || null} />
+                        hint={lastHint || [measured ? 'measured by the BMS' : d.voltage != null && `from ${Number(d.voltage).toFixed(1)} V`, measured && d.voltage != null && `${Number(d.voltage).toFixed(1)} V`, !measured && bmsSoc != null && Math.abs(bmsSoc - (soc ?? bmsSoc)) >= 5 && `BMS says ${Math.round(bmsSoc)}%`, d.current != null && `${d.current > 0 ? 'charging' : d.current < 0 ? 'discharging' : 'idle'} ${Math.abs(d.current).toFixed(1)} A`].filter(Boolean).join(' · ') || null} />
                     <Stat label="Solar now" value={solarW != null ? fmtWatts(solarW) : '—'} hint={lastHint || d.chargeState || null} />
                     <Stat label="Solar today" value={yieldToday != null ? Number(yieldToday).toFixed(1) : '—'} unit={yieldToday != null ? 'kWh' : null}
                         hint={lastHint || (expected ? `of ${fmtKwh(expected)} expected` : null)} />

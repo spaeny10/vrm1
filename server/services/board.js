@@ -11,6 +11,7 @@ import { dailyEnergy, routerClients, fleetRules, vrmMeta } from '../state.js';
 import { clockProblem } from './vrmMeta.js';
 import { summarizeRouter, cerboLinkNote, CAMERA_GRACE_MS } from './routerClients.js';
 import { getCompanies, getRentals } from '../db.js';
+import { batteryFor } from '../config.js';
 import { hasVrmData, todayStr, formatAge, parseDeviceTime } from '../lib/util.js';
 import { computeAlerts } from './alerts.js';
 import { computeTechStatus, computeHealthGrade, silentTelemetryStatus } from './intelligence.js';
@@ -130,8 +131,18 @@ export async function buildTrailerBoard() {
             grade: grade?.grade || null,
             deficit_streak: u.in_service ? (alertsMap[u.site_id] || 0) : 0,
             soc: live ? snap.battery_soc : null,
-            // The percentage is OMNI's own, from voltage. Beside it: the last figure when the trailer has gone
-            // quiet, the pack voltage it rests on, and what the BMS says (which is not relied on).
+            // Where the percentage comes from: 'measured' on the newer build (the BMS's own, which VRM shows),
+            // 'voltage' on the standard build (OMNI's own; what the BMS says is beside it, not relied on).
+            // Beside it: the last figure when the trailer has gone quiet and the pack voltage.
+            soc_from: snap?.soc_from ?? null,
+            battery: snap?.battery ? {
+                build: snap.battery.build, capacity_ah: batteryFor(u.unit).total_ah,
+                soh: snap.battery.bms?.soh ?? null, modules_online: snap.battery.bms?.modules_online ?? null, modules_offline: snap.battery.bms?.modules_offline ?? null,
+                cell_min_v: snap.battery.bms?.min_cell_v ?? null, cell_max_v: snap.battery.bms?.max_cell_v ?? null,
+                shunt_soc: snap.battery.shunt?.soc ?? null, shunt_out_of_step: snap.battery.shunt_out_of_step,
+            } : null,
+            max_power_today_w: live ? snap.max_power_today_w ?? null : null,
+            cerbo_started_at: snap?.cerbo_started_at ?? null,
             last_soc: snap?.battery_soc ?? null,
             voltage: snap?.battery_voltage ?? null,
             bms_soc: snap?.battery_soc_reported ?? null,

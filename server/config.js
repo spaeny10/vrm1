@@ -94,13 +94,23 @@ export const TRAILER_SPECS = {
     solar: { panels: 3, panel_watts: 435, total_watts: 1305, system_efficiency: 0.70 },
     battery: {
         chemistry: 'LiFePO4', count: 2, config: 'parallel', ah_per_battery: 230, voltage: 25.6, total_ah: 460, total_wh: 11776, min_soc_threshold: 20, usable_wh: 9421,
-        // The newest build, trailers numbered 6000 and above: two 314 Ah packs (aokeepower AK24314, 8.038 kWh each)
-        newer: { from_unit: 6000, chemistry: 'LiFePO4', count: 2, config: 'parallel', ah_per_battery: 314, voltage: 25.6, total_ah: 628, total_wh: 16077, min_soc_threshold: 20, usable_wh: 12862 },
+        // The newer build, Trailer 5011 on: two 314 Ah packs (8.038 kWh each). Their BMS reports about 630 Ah.
+        newer: { from_unit: 5011, chemistry: 'LiFePO4', count: 2, config: 'parallel', ah_per_battery: 314, voltage: 25.6, total_ah: 628, total_wh: 16077, min_soc_threshold: 20, usable_wh: 12862 },
     },
 };
 
-// The battery bank a trailer carries, going by its number ("Trailer 6012" -> the newer build)
+// Which build a trailer is, as read from what its Cerbo reports (services/battery.js): that decides before
+// the unit number does, so a trailer built with the newer parts is right whatever it is numbered.
+const seenBuild = new Map();
+const buildKey = (unitName) => String(unitName ?? '').trim().toLowerCase();
+export function noteBatteryBuild(unitName, build) {
+    if (buildKey(unitName) && (build === 'new' || build === 'standard')) seenBuild.set(buildKey(unitName), build);
+}
+
+// The battery bank a trailer carries: by what its Cerbo reports, else by its number ("Trailer 5016" -> the newer build)
 export function batteryFor(unitName) {
+    const seen = seenBuild.get(buildKey(unitName));
+    if (seen) return seen === 'new' ? TRAILER_SPECS.battery.newer : TRAILER_SPECS.battery;
     const numbers = String(unitName ?? '').match(/\d+/g);
     const n = numbers ? Number(numbers[numbers.length - 1]) : NaN;
     const newer = TRAILER_SPECS.battery.newer;

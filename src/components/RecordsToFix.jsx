@@ -11,6 +11,7 @@ const TITLES = {
     same_name: 'Two trailers share a name',
     link_mismatch: 'Names don’t match',
     cerbo_elsewhere: 'Cerbo is on another trailer',
+    shunt_unsynced: 'Shunt not synchronised',
     unplaced: 'No site or rental',
     shop_by_name: 'Out of service by name only',
     no_hq: 'No headquarters site',

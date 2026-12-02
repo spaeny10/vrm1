@@ -58,7 +58,7 @@ Database tables:
    dc_load_watts REAL (DC load power in watts), load_current REAL (load amps),
    load_state TEXT (on/off), inverter_mode TEXT, mppt_state TEXT,
    alarm_reason TEXT, error_code TEXT, lifetime_yield_kwh REAL (cumulative solar kWh),
-   time_to_go_min REAL (Victron TTG estimate in minutes)
+   time_to_go_min REAL (Victron's time-to-go estimate; despite the name the figure is in HOURS)
 
 2. pepwave_snapshots — Pepwave network data (one row per device per 5-min poll)
    Columns: id SERIAL, device_name TEXT, timestamp BIGINT (ms),
@@ -364,8 +364,14 @@ app.post('/api/analyze/trailer/:id', aiLimiter, async (req, res) => {
             ...(snapshot.inverter_mode != null ? [`Inverter Mode: ${snapshot.inverter_mode}`] : []),
             `Alarm Reason: ${snapshot.alarm_reason != null ? snapshot.alarm_reason : 'None'}`,
             `Error Code: ${snapshot.error_code != null ? snapshot.error_code : 'None'}`,
-            ...(snapshot.mppt_state != null ? [`MPPT State: ${snapshot.mppt_state}`] : []),
+            ...(snapshot.mppt_mode != null ? [`MPPT tracking: ${{ 0: 'off', 1: 'voltage or current limited (holding back)', 2: 'tracking the maximum power point' }[snapshot.mppt_mode] ?? snapshot.mppt_mode}`] : []),
+            ...(Number(snapshot.charge_state) === 252 ? ['Charge state 252 is "external control": the Cerbo (DVCC) and the BMS set the charge voltage, so the charger never reports bulk, absorption or float on this trailer.'] : []),
             ...(snapshot.lifetime_yield_kwh != null ? [`Lifetime Yield: ${snapshot.lifetime_yield_kwh} kWh`] : []),
+            ...(snapshot.soc_from === 'measured' ? [`SOC SOURCE: measured by the battery's own BMS (the newer build, ${batteryFor(snapshot.site_name).total_ah} Ah bank). On this build the figure is reliable: it follows the energy going in and out. Do not second-guess it from voltage.`] : []),
+            ...(snapshot.battery?.bms ? [`Battery itself: ${[snapshot.battery.bms.soh != null ? `health ${snapshot.battery.bms.soh}%` : null, snapshot.battery.bms.modules_online != null ? `${snapshot.battery.bms.modules_online} module(s) online, ${snapshot.battery.bms.modules_offline ?? 0} offline` : null, snapshot.battery.bms.min_cell_v != null ? `cells ${snapshot.battery.bms.min_cell_v} to ${snapshot.battery.bms.max_cell_v} V` : null].filter(Boolean).join('; ') || 'nothing reported'}`] : []),
+            ...(snapshot.battery?.shunt_out_of_step ? [`The shunt (BMV) beside the BMS is not synchronised: it reads ${snapshot.battery.shunt_out_of_step.shunt}% against the BMS's ${snapshot.battery.shunt_out_of_step.bms}%. The BMS figure is the one to use.`] : []),
+            ...(snapshot.max_power_today_w != null ? [`Peak solar power today: ${snapshot.max_power_today_w} W of ${TRAILER_SPECS.solar.total_watts} W rated`] : []),
+            ...(snapshot.cerbo_started_at ? [`Cerbo last restarted: ${new Date(snapshot.cerbo_started_at).toISOString()}`] : []),
             ...(snapshot.battery_soc_reported != null && snapshot.soc_from === 'voltage' ? [`The BMS's own percentage: ${snapshot.battery_soc_reported}% (not relied on: the SOC above is worked out from voltage)`] : []),
             ...((snapshot.devices_gone || []).map(g => `NOT REPORTING to the Cerbo for ${g.hours_behind} hours: ${g.device}. Its last values are not shown.`)),
             ...(voltageIssueText(snapshot.voltage_check) ? [`SENSORS DISAGREE: ${voltageIssueText(snapshot.voltage_check)}.`] : []),

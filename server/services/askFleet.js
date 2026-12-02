@@ -53,7 +53,8 @@ Cameras and the Cerbo's link:
 - A line with neither figure is a trailer whose router is offline or has not listed its devices; say nothing about its cameras.
 
 Battery percentage (SOC):
-- Every SOC figure you are given, live and in the tables, is OMNI's own estimate from the pack voltage on a standard LiFePO4 curve (25.6 V pack: 27.2 V = 100%, 26.4 V = 70%, 26.0 V = 40%, 25.6 V = 20%, 24.0 V = 10%, 22.4 V = empty). The figure the battery's own BMS reports is known to be unreliable and is not used.
+- Trailers of the newer build (Trailer 5011 on: a 628 Ah bank, a shunt beside the BMS) are the exception to everything below: their SOC is the battery BMS's own measured figure, it is reliable, and their history has been put on it. site_snapshots.raw_battery->>'soc_from' says which a row is ('measured' or 'voltage').
+- On every other trailer, every SOC figure you are given, live and in the tables, is OMNI's own estimate from the pack voltage on a standard LiFePO4 curve (25.6 V pack: 27.2 V = 100%, 26.4 V = 70%, 26.0 V = 40%, 25.6 V = 20%, 24.0 V = 10%, 22.4 V = empty). The figure the battery's own BMS reports is known to be unreliable and is not used.
 - The curve is nearly flat between 26.0 V and 26.8 V, so in that range the percentage is approximate (a tenth of a volt is about six points). Quote the voltage beside the percentage when it matters, and treat voltage as the firmer evidence.
 - In site_snapshots, battery_soc in rows from before 2026-12-01 still holds the BMS's figure. For raw history older than that, go by battery_voltage and this curve, not battery_soc. The daily tables (analytics_daily_metrics) have been recounted from voltage.
 - While the sun is charging the battery its voltage reads high, so OMNI lets the figure rise only as fast as the charge going in could raise it; the charger reaching float counts as 100%.

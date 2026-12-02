@@ -29,7 +29,13 @@ app.get('/api/board/trailers', async (req, res) => {
             detail: `The Cerbo recorded on "${x.unit}" is plugged into ${x.on_unit ? `the router of "${x.on_unit}"` : 'another trailer\'s router'}. The battery and solar shown for "${x.unit}" belong to that trailer.`,
             fix: 'On the Trailers page, give each of the two trailers its own Telemetry (the Cerbo goes with the router it is plugged into), or correct the names in VRM and InControl.',
         }));
-        res.json({ success: true, trailers: rows, summary: summarize(rows), issues: [...getRoster().issues, ...elsewhere, ...clocks], warming: getRoster().warming });
+        // A shunt beside the BMS that nobody has synchronised: it counts down from 100% whatever the battery holds
+        const shunts = rows.filter(r => r.battery?.shunt_out_of_step).map(r => ({
+            type: 'shunt_unsynced', unit: r.unit, site_id: r.site_id, minor: true,
+            detail: `The shunt (BMV) on "${r.unit}" reads ${Math.round(r.battery.shunt_out_of_step.shunt)}% while the battery's BMS reads ${Math.round(r.battery.shunt_out_of_step.bms)}%. OMNI shows the BMS figure.`,
+            fix: 'Set the battery capacity on the BMV (628 Ah) and synchronise it at full charge, or to the BMS figure, in VictronConnect or the remote console.',
+        }));
+        res.json({ success: true, trailers: rows, summary: summarize(rows), issues: [...getRoster().issues, ...elsewhere, ...shunts, ...clocks], warming: getRoster().warming });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

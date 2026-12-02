@@ -215,3 +215,20 @@ export async function getAllDailyEnergy(days = 14) {
 // Alert History (persistent)
 // ============================================================
 
+
+// Stored readings of one trailer put on the measured battery percentage (the newer build, once: see
+// services/socBackfill.js). hours: [[hour number (ms / 3600000), percent]]. Returns how many rows changed.
+export async function setMeasuredSoc(siteId, hours, since) {
+    if (!pool || !hours.length) return 0;
+    const r = await pool.query(
+        `WITH h AS (SELECT * FROM unnest($2::bigint[], $3::real[]) AS t(hr, soc))
+         UPDATE site_snapshots s
+            SET battery_soc = h.soc,
+                raw_battery = jsonb_set(COALESCE(s.raw_battery, '{}'::jsonb), '{soc_from}', '"measured"')
+           FROM h
+          WHERE s.site_id = $1 AND s.timestamp >= $4 AND floor(s.timestamp / 3600000.0)::bigint = h.hr
+            AND COALESCE(s.raw_battery->>'soc_from', '') <> 'measured'`,
+        [siteId, hours.map(h => h[0]), hours.map(h => h[1]), since]
+    );
+    return r.rowCount;
+}

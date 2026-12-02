@@ -87,14 +87,24 @@ test('the figure never leaves 0 to 100', () => {
     assert.equal(estimateSoc({ voltage: 22.0, powerW: -500, chargeState: 0 }, { soc: 3, at: 0 }, HOUR, CAP), 0);
 });
 
-test('the battery bank goes by the trailer’s number: 6000 and above carry two 314 Ah packs', async () => {
-    const { batteryFor, TRAILER_SPECS } = await import('../config.js');
+test('the battery bank: by what the Cerbo reports, else by number (5011 on carry two 314 Ah packs)', async () => {
+    const { batteryFor, noteBatteryBuild, TRAILER_SPECS } = await import('../config.js');
     assert.equal(batteryFor('Trailer 585').total_wh, TRAILER_SPECS.battery.total_wh);
-    assert.equal(batteryFor('Trailer 5018').total_ah, 460);
+    assert.equal(batteryFor('Trailer 5001').total_ah, 460);
+    // 5011 to 5020 report about 630 Ah from their BMS (checked against VRM on 2026-12-02)
+    assert.equal(batteryFor('Trailer 5011').total_ah, 628);
+    assert.equal(batteryFor('Trailer 5018').total_ah, 628);
     assert.equal(batteryFor('Trailer 6000').total_ah, 628);
     assert.equal(batteryFor('trailer 6012').total_wh, 16077);
     assert.equal(batteryFor('RK211-206').total_ah, 460);
     assert.equal(batteryFor(null).total_ah, 460);
+    // what the Cerbo reports decides before the number does, either way
+    noteBatteryBuild('Trailer 640', 'new');
+    assert.equal(batteryFor('trailer 640 ').total_ah, 628);
+    noteBatteryBuild('Trailer 6002', 'standard');
+    assert.equal(batteryFor('Trailer 6002').total_ah, 460);
+    noteBatteryBuild('Trailer 640', 'something else');
+    assert.equal(batteryFor('Trailer 640').total_ah, 628);
     // a bigger bank moves less for the same charge
     const small = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, HOUR, batteryFor('Trailer 585').total_wh);
     const big = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, HOUR, batteryFor('Trailer 6001').total_wh);

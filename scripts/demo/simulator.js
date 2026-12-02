@@ -69,6 +69,16 @@ app.get('/v2/installations/:id/diagnostics', (req, res) => {
     if (t.unit === 'BV-108') {
         for (const r of records) if (r.Device === 'Battery Monitor') r.timestamp = v.ts - 5 * 3600
     }
+    // BV-117 is the newer build: a 628 Ah bank whose BMS reports its two modules, with a shunt beside it.
+    // The BMS says 20 points less than the voltage would suggest, and the shunt agrees with the BMS.
+    if (t.unit === 'BV-117') {
+        const real = Math.max(5, Math.round(v.soc - 20))
+        for (const r of records) if (r.Device === 'Battery Monitor') { r.instance = 512; if (r.code === 'SOC') r.rawValue = real; if (r.code === 'I') r.rawValue = 0 }
+        records.unshift(...[['V', v.voltage], ['I', v.current], ['SOC', real + 1], ['CE', -120], ['H1', -300], ['H6', -650], ['ca', 628]].map(([c, x]) => ({ ...rec('Battery Monitor', c, x), instance: 279 })))
+        records.push(...[['SOH', 100], ['mon', 2], ['mof', 0], ['mcV', 3.33], ['McV', 3.34], ['ca', Math.round(6.28 * real)]].map(([c, x]) => ({ ...rec('Battery Monitor', c, x), instance: 512 })))
+        records.push(rec('System overview', 'bs', real), rec('Solar Charger', 'ScERR', 0), rec('Solar Charger', 'YU', 321.5), rec('Solar Charger', 'MCPT', 1002))
+        records.push({ ...rec('Gateway', 'mu', 52), timestamp: v.ts - 3 * 86400 })
+    }
     // BV-113's battery monitor lost its link to the Cerbo: VRM goes on listing a full battery at rest,
     // while the charger, and the Cerbo's own figure, measure the battery as it is
     if (t.unit === 'BV-113') {
@@ -131,7 +141,14 @@ app.get('/v2/installations/:id/system-overview', (req, res) => {
 })
 
 app.get('/v2/installations/:id/stats', (req, res) => {
-    res.json({ success: true, records: {} })
+    const t = byVrmId.get(parseInt(req.params.id))
+    // VRM keeps the Cerbo's battery percentage hour by hour: only the newer-build trailer has one worth having
+    if (!t || t.unit !== 'BV-117') return res.json({ success: true, records: {} })
+    const real = Math.max(5, Math.round(telemetry(t).soc - 20))
+    const end = Number(req.query.end) * 1000 || Date.now(), start = Number(req.query.start) * 1000 || end - 86400000
+    const bs = []
+    for (let h = Math.ceil(start / 3600000); h * 3600000 <= end; h++) bs.push([h * 3600000, real + Math.round(4 * Math.sin(h / 4))])
+    res.json({ success: true, records: { bs } })
 })
 
 // ---------- Peplink InControl2 ----------

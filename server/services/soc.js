@@ -46,14 +46,16 @@ export function socSql(col, cells = SOC_CELLS) {
     }
     return `(CASE ${parts.join(' ')} END)`;
 }
-// A stored reading's percentage: OMNI's own where it was recorded, the curve where only the BMS figure was
+// A stored reading's percentage: as recorded where it was OMNI's own ('voltage') or the measured figure of
+// the newer build ('measured'); the curve where only an old BMS figure was kept
 export const storedSocSql = (alias = '') => {
     const p = alias ? `${alias}.` : '';
-    return `(CASE WHEN ${p}raw_battery->>'soc_from' = 'voltage' THEN ${p}battery_soc ELSE COALESCE(${socSql(`${p}battery_voltage`)}, ${p}battery_soc) END)`;
+    return `(CASE WHEN ${p}raw_battery->>'soc_from' IN ('voltage', 'measured') THEN ${p}battery_soc ELSE COALESCE(${socSql(`${p}battery_voltage`)}, ${p}battery_soc) END)`;
 };
 // The same for a row already read into memory
 export function withOwnSoc(row) {
-    if (!row || row.raw_battery?.soc_from === 'voltage' || row.soc_from === 'voltage') return row;
+    const from = row?.raw_battery?.soc_from ?? row?.soc_from;
+    if (!row || from === 'voltage' || from === 'measured') return row;
     const own = socFromVoltage(row.battery_voltage);
     return own == null ? row : { ...row, battery_soc: own, battery_soc_reported: row.battery_soc };
 }

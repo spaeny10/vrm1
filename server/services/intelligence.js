@@ -7,6 +7,7 @@ import { getSetting, getDailyEnergy, getMaintenanceStatsBySite } from '../db.js'
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './weather.js';
 import { addDays } from '../lib/days.js';
 import { voltageIssueText } from './voltageCheck.js';
+import { batteryFindings } from './battery.js';
 import { fmtTempF, hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer, findPepwaveByName, formatAge } from '../lib/util.js';
 
 // Refresh the per-trailer maintenance stats used by computeHealthGrade.
@@ -427,10 +428,10 @@ export function computeTechStatus(siteId, alertsMap) {
 
     // Active alarm or error from VRM
     if (snapshot.alarm_reason) {
-        reasons.push(`Alarm: ${snapshot.alarm_reason}`);
+        reasons.push(`Battery alarm: ${snapshot.alarm_reason}`);
     }
     if (snapshot.error_code) {
-        reasons.push(`Error: ${snapshot.error_code}`);
+        reasons.push(`Solar charger error: ${snapshot.error_code}`);
     }
 
     // Critical SOC
@@ -442,6 +443,9 @@ export function computeTechStatus(siteId, alertsMap) {
     if (snapshot.battery_temp != null && snapshot.battery_temp >= 45) {
         reasons.push(`Battery hot: ${fmtTempF(snapshot.battery_temp)}`);
     }
+
+    // What the battery says about itself: a module that has dropped out
+    reasons.push(...batteryFindings(snapshot.battery).attention);
 
     // A device the Cerbo has stopped hearing from, with nothing in its place. Its last values are no
     // longer read, so say what is missing instead of showing nothing.
@@ -482,6 +486,7 @@ export function computeTechStatus(siteId, alertsMap) {
     if (lostBattery) watchReasons.push(`Battery monitor stopped reporting to the Cerbo ${formatAge(lostBattery.hours_behind * 3600000)} ago; voltage is read from the solar charger`);
     const voltageIssue = voltageIssueText(snapshot.voltage_check);
     if (voltageIssue) watchReasons.push(voltageIssue);
+    watchReasons.push(...batteryFindings(snapshot.battery).watch);
 
     // SOC declining > 2%/day (but not yet critical-imminent)
     if (socTrend && socTrend.declining && socTrend.slopePerDay < -2) {
