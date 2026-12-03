@@ -1276,7 +1276,7 @@ function GpsCheck() {
     return (
         <Card title="GPS check" meta={rows ? `${plural(rows.length, 'trailer')} · ${issues.length} to review` : null} flush
             actions={canEdit ? <button className="btn sm" onClick={refresh} disabled={refreshing}><Icon name="refresh" />{refreshing ? 'Refreshing…' : 'Refresh GPS'}</button> : null}
-            foot="Compares each trailer's saved position with live GPS from its Peplink router. Refresh GPS pulls fresh positions from every router and places any trailer that has no site.">
+            foot="Compares each trailer's saved position with live GPS from its Peplink router. Refresh GPS pulls fresh positions from every router. It does not move any trailer to another site: that is done by hand.">
             {!rows ? <Loading /> : (
                 <>
                     <div className="toolbar" style={{ padding: '14px 18px 0' }}>
