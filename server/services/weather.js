@@ -137,3 +137,86 @@ export function computeAstronomicalPSH(latitude, dayOfYear) {
     // Clear-sky PSH estimate (atmospheric attenuation ~60%)
     return Math.round(dayLength * 0.60 * 100) / 100;
 }
+
+// ============================================================
+// A site's weather now and for the week ahead, for the site page.
+// Read from Open-Meteo for the site's own position and kept for half
+// an hour. Nothing is estimated: when Open-Meteo can't be reached
+// the last reading is shown with its age for up to three hours, and
+// after that there is no weather to show.
+// ============================================================
+const FORECAST_TTL = 30 * 60 * 1000;
+const FORECAST_KEEP = 3 * 60 * 60 * 1000;
+const forecastCache = new Map();      // "lat,lng" to two decimals -> { data, fetchedAt }
+const forecastInFlight = new Map();
+
+// Open-Meteo's answer as the site page shows it, or null when it has no weather in it.
+// Temperatures °C, wind km/h, rain mm, snow cm, as Open-Meteo gives them; the page converts.
+export function readForecast(json, threshold = FREEZE_THRESHOLD_C) {
+    const c = json?.current, d = json?.daily;
+    if (!c || !d || !Array.isArray(d.time) || d.time.length === 0) return null;
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    const at = (list, i) => num(list?.[i]);
+    const tenth = (v) => (v == null ? null : Math.round(v * 10) / 10);
+    const next24 = (json.hourly?.temperature_2m || []).filter(v => typeof v === 'number');
+    const low24 = next24.length ? Math.min(...next24) : null;
+    return {
+        timezone: json.timezone || null,
+        timezone_abbreviation: json.timezone_abbreviation || null,
+        // the point of Open-Meteo's grid the forecast is for
+        grid: { latitude: num(json.latitude), longitude: num(json.longitude), elevation_m: num(json.elevation) },
+        current: {
+            time: c.time || null,
+            temperature_c: num(c.temperature_2m), feels_like_c: num(c.apparent_temperature),
+            humidity_pct: num(c.relative_humidity_2m), cloud_cover_pct: num(c.cloud_cover),
+            weather_code: num(c.weather_code), is_day: c.is_day == null ? null : c.is_day === 1,
+            wind_kmh: num(c.wind_speed_10m), gust_kmh: num(c.wind_gusts_10m), wind_from_deg: num(c.wind_direction_10m),
+            precipitation_mm: num(c.precipitation),
+        },
+        low_24h_c: low24,
+        freeze: freezeState(num(c.temperature_2m), low24, threshold),
+        freeze_threshold_c: threshold,
+        days: d.time.map((date, i) => ({
+            date,
+            weather_code: at(d.weather_code, i),
+            high_c: at(d.temperature_2m_max, i), low_c: at(d.temperature_2m_min, i),
+            precipitation_mm: at(d.precipitation_sum, i), precipitation_chance_pct: at(d.precipitation_probability_max, i),
+            snow_cm: at(d.snowfall_sum, i),
+            wind_max_kmh: at(d.wind_speed_10m_max, i), gust_max_kmh: at(d.wind_gusts_10m_max, i),
+            // what a solar panel cares about: the day's sunlight as hours of full sun
+            peak_sun_hours: at(d.shortwave_radiation_sum, i) == null ? null : tenth(at(d.shortwave_radiation_sum, i) / 3.6),
+            sunshine_hours: at(d.sunshine_duration, i) == null ? null : tenth(at(d.sunshine_duration, i) / 3600),
+            sunrise: d.sunrise?.[i] || null, sunset: d.sunset?.[i] || null,
+        })),
+    };
+}
+
+// The forecast for a position: { ...readForecast, fetched_at }, or null when there is none to show
+export async function fetchSiteForecast(latitude, longitude) {
+    const lat = Number(latitude), lon = Number(longitude);
+    if (latitude == null || longitude == null || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    const key = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+    const cached = forecastCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < FORECAST_TTL) return { ...cached.data, fetched_at: cached.fetchedAt };
+    if (!forecastInFlight.has(key)) {
+        const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`
+            + `&current=temperature_2m,apparent_temperature,relative_humidity_2m,cloud_cover,weather_code,is_day,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation`
+            + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,shortwave_radiation_sum,sunshine_duration,sunrise,sunset`
+            + `&hourly=temperature_2m&forecast_hours=24&timezone=auto&forecast_days=7`;
+        const request = (async () => {
+            const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+            if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
+            const data = readForecast(await res.json());
+            if (!data) throw new Error('Open-Meteo sent no weather');
+            forecastCache.set(key, { data, fetchedAt: Date.now() });
+            return { ...data, fetched_at: Date.now() };
+        })().finally(() => forecastInFlight.delete(key));
+        forecastInFlight.set(key, request);
+    }
+    try {
+        return await forecastInFlight.get(key);
+    } catch {
+        // Open-Meteo is not answering: the last reading, if it is recent enough to still mean something
+        return cached && Date.now() - cached.fetchedAt < FORECAST_KEEP ? { ...cached.data, fetched_at: cached.fetchedAt, stale: true } : null;
+    }
+}

@@ -15,6 +15,7 @@ import { HEALTH, fmtAgo, fmtDate, fmtDateTime, fmtMoney, plural } from '../ui/fo
 import { RentalStatusBadge, RentalActionButtons, pricingLabel, useRentalEventFlow } from '../components/RentalLifecycle'
 import ReportPanel from '../components/ReportPanel'
 import { SubscriptionsCard } from '../components/sites/SiteTools'
+import WeatherCard from '../components/sites/WeatherCard'
 import MentionInput, { extractMentions, renderNoteWithMentions } from '../components/MentionInput'
 import TagPicker, { NOTE_CATEGORIES, parseTags } from '../components/TagPicker'
 import TicketRow from '../components/helpdesk/TicketRow'
@@ -97,6 +98,8 @@ export default function SiteDetail() {
                 <Stat label="Rentals billing" value={rentalsData ? billing.length : '—'} dot="ok" />
                 <Stat label="Open rentals" value={rentalsData ? rentals.length : '—'} hint={rentalsData && rentals.length > billing.length ? `${rentals.length - billing.length} not billing` : null} />
             </Stats>
+
+            <WeatherCard siteId={siteId} />
 
             <div className="grid-main">
                 <div className="stack">

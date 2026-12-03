@@ -6,6 +6,7 @@ import { useApiPolling } from '../hooks/useApiPolling'
 import { fetchBoardSites, fetchBoardTrailers, fetchMapSites } from '../api/vrm'
 import { Page, Chips, Dot, Badge, Loading, Empty, Icon } from '../ui'
 import { HEALTH, plural, cToF as toF, fmtTempF as fmtTemp } from '../ui/format'
+import { weatherWord } from '../ui/weather'
 import { cssVar } from '../ui/chart'
 
 // Where every job site is, and which ones need attention.
@@ -25,15 +26,6 @@ const WORST_ORDER = ['attention', 'offline', 'watch', 'unknown', 'good', 'inacti
 const LEGACY_WORST = { critical: 'attention', warning: 'watch', healthy: 'good', unknown: 'empty' }
 const ISSUE_HEALTH = ['attention', 'offline', 'watch']
 
-const WMO = [
-    [0, 'Clear'], [1, 'Mostly clear'], [2, 'Partly cloudy'], [3, 'Overcast'], [48, 'Fog'], [55, 'Drizzle'],
-    [57, 'Freezing drizzle'], [65, 'Rain'], [67, 'Freezing rain'], [77, 'Snow'], [82, 'Showers'], [86, 'Snow showers'], [99, 'Thunderstorms'],
-]
-function weatherWord(code) {
-    if (code == null) return null
-    const hit = WMO.find(([max]) => code <= max)
-    return hit ? hit[1] : null
-}
 // The API reports °C and km/h; the map shows °F and mph.
 function weatherShort(w) {
     if (!w || w.temperature == null) return null

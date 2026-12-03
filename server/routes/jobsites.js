@@ -3,6 +3,7 @@ import { ODOO_ENABLED } from '../config.js';
 import { buildSitePlan, runSiteSetup, setupState, createSite, attachSubscription, detachSubscription, moveTrailer, unknownTrailers } from '../services/sites.js';
 import { siteSubscriptions } from '../services/siteSubs.js';
 import { buildTrailerBoard } from '../services/board.js';
+import { fetchSiteForecast } from '../services/weather.js';
 import { assignContactToSite, deleteJobSite, deleteSiteNote, getCompanies, getJobSite, getJobSites, getNoteReaders, getNotesByTrailer, getReplies, getSiteContacts, getSiteNote, getSiteNotes, getTrailerAssignments, getTrailersByJobSite, getUsers, insertAuditLog, insertJobSite, insertNotification, insertSiteNote, markNoteRead, removeContactFromSite, togglePinNote, updateJobSite, updateSiteNote, getCompany, syncContactPortalSite } from '../db.js';
 import { sendMentionNotification } from '../email.js';
 import { hasVrmData } from '../lib/util.js';
@@ -138,6 +139,26 @@ app.get('/api/job-sites/:id', async (req, res) => {
         });
 
         res.json({ success: true, job_site: { ...jobSite, trailers: enrichedTrailers } });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// The weather at a site now and for the week ahead (Open-Meteo), for the site's pin. A site with no
+// pin uses the position of a trailer that is on it, and says so.
+//   weather: null with reason 'no_position' (nothing to look the weather up by) or 'unavailable'
+app.get('/api/job-sites/:id/weather', async (req, res) => {
+    try {
+        const site = await getJobSite(parseInt(req.params.id));
+        if (!site) return res.status(404).json({ success: false, error: 'Job site not found' });
+        let at = site.latitude != null && site.longitude != null ? { latitude: Number(site.latitude), longitude: Number(site.longitude), from: 'site' } : null;
+        if (!at) {
+            const row = (await buildTrailerBoard()).find(r => r.site?.id === site.id && r.latitude != null && r.longitude != null);
+            if (row) at = { latitude: Number(row.latitude), longitude: Number(row.longitude), from: 'trailer', unit: row.unit };
+        }
+        if (!at) return res.json({ success: true, weather: null, reason: 'no_position' });
+        const weather = await fetchSiteForecast(at.latitude, at.longitude);
+        res.json({ success: true, weather, at, reason: weather ? null : 'unavailable' });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

@@ -1,7 +1,7 @@
 // Weather for the map: which sites count as freezing, and that every site gets a reading.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchSolarIrradiance, freezeState, getCachedWeather, warmWeather } from './weather.js';
+import { fetchSolarIrradiance, freezeState, getCachedWeather, warmWeather, readForecast, fetchSiteForecast } from './weather.js';
 import { weatherCache } from '../state.js';
 
 let calls;
@@ -92,4 +92,57 @@ test('a failed forecast leaves the site without a temperature, so it is not judg
     const w = await fetchSolarIrradiance(35.5, -97.5);
     assert.equal(w.data_source, 'astronomical');
     assert.equal(freezeState(w.temperature_current, w.temperature_low_24h, 0), null);
+});
+
+// ---- The site page's weather ----
+
+// Open-Meteo's answer for a site, cut to two days
+const WEEK = {
+    latitude: 37.68, longitude: -97.03, elevation: 402, timezone: 'America/Chicago', timezone_abbreviation: 'CST', utc_offset_seconds: -21600,
+    current: { time: '2026-12-03T10:15', temperature_2m: 3.4, apparent_temperature: -0.8, relative_humidity_2m: 62, cloud_cover: 75, weather_code: 3, is_day: 1, wind_speed_10m: 22.3, wind_gusts_10m: 41, wind_direction_10m: 340, precipitation: 0 },
+    hourly: { temperature_2m: [3.4, 4, 2, -2.5, -4.1, 1] },
+    daily: {
+        time: ['2026-12-03', '2026-12-04'], weather_code: [3, 71], temperature_2m_max: [5.1, 0.4], temperature_2m_min: [-4.1, -7],
+        precipitation_sum: [0, 4.2], precipitation_probability_max: [5, 80], snowfall_sum: [0, 3.1],
+        wind_speed_10m_max: [28, 35], wind_gusts_10m_max: [48, 61], shortwave_radiation_sum: [9.36, 3.6], sunshine_duration: [21600, 1800],
+        sunrise: ['2026-12-03T07:29', '2026-12-04T07:30'], sunset: ['2026-12-03T17:10', '2026-12-04T17:10'],
+    },
+};
+
+test('a site forecast is read as Open-Meteo gives it, with the sun a panel will get', () => {
+    const w = readForecast(WEEK, 0);
+    assert.deepEqual(w.current, { time: '2026-12-03T10:15', temperature_c: 3.4, feels_like_c: -0.8, humidity_pct: 62, cloud_cover_pct: 75, weather_code: 3, is_day: true, wind_kmh: 22.3, gust_kmh: 41, wind_from_deg: 340, precipitation_mm: 0 });
+    assert.deepEqual([w.timezone, w.timezone_abbreviation, w.grid.latitude], ['America/Chicago', 'CST', 37.68]);
+    // above freezing now, below it tonight
+    assert.deepEqual([w.low_24h_c, w.freeze, w.freeze_threshold_c], [-4.1, 'forecast', 0]);
+    assert.equal(w.days.length, 2);
+    assert.deepEqual(w.days[1], { date: '2026-12-04', weather_code: 71, high_c: 0.4, low_c: -7, precipitation_mm: 4.2, precipitation_chance_pct: 80, snow_cm: 3.1, wind_max_kmh: 35, gust_max_kmh: 61, peak_sun_hours: 1, sunshine_hours: 0.5, sunrise: '2026-12-04T07:30', sunset: '2026-12-04T17:10' });
+    assert.equal(w.days[0].peak_sun_hours, 2.6);
+});
+
+test('a figure Open-Meteo leaves out is unknown, not zero', () => {
+    const w = readForecast({ ...WEEK, current: { time: '2026-12-03T10:15', temperature_2m: 3.4 }, hourly: undefined, daily: { time: ['2026-12-03'], temperature_2m_max: [5.1], precipitation_probability_max: [null] } }, 0);
+    assert.deepEqual([w.current.wind_kmh, w.current.is_day, w.low_24h_c, w.freeze], [null, null, null, 'clear']);
+    assert.deepEqual([w.days[0].high_c, w.days[0].low_c, w.days[0].precipitation_chance_pct, w.days[0].peak_sun_hours, w.days[0].sunrise], [5.1, null, null, null, null]);
+    // nothing to show at all
+    assert.equal(readForecast({ current: { temperature_2m: 3 } }), null);
+    assert.equal(readForecast({ daily: { time: [] }, current: {} }), null);
+    assert.equal(readForecast(null), null);
+});
+
+test('a site forecast is asked for once, and when Open-Meteo is down there is none rather than a guess', async () => {
+    let asked = [];
+    globalThis.fetch = async (url) => { asked.push(String(url)); return { ok: true, json: async () => WEEK }; };
+    const first = await fetchSiteForecast(41.2565, -95.9345);
+    assert.equal(first.current.temperature_c, 3.4);
+    assert.ok(first.fetched_at > 0 && !first.stale);
+    assert.match(asked[0], /forecast_days=7/);
+    // the same spot again: from memory
+    await fetchSiteForecast(41.2561, -95.9349);
+    assert.equal(asked.length, 1);
+    // somewhere Open-Meteo can't be reached for, with nothing kept
+    globalThis.fetch = async () => ({ ok: false, status: 503 });
+    assert.equal(await fetchSiteForecast(29.7604, -95.3698), null);
+    // no position, no weather
+    assert.equal(await fetchSiteForecast(null, null), null);
 });
