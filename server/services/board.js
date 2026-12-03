@@ -180,6 +180,7 @@ export async function buildTrailerBoard() {
             last_seen: lastSeen,
             latitude: u.latitude,
             longitude: u.longitude,
+            position: u.position || null,
             site: site ? { id: site.id, name: site.name, is_hq: !!site.is_headquarters, source: u.site_source } : null,
             customer: customer ? { id: customer.id, name: customer.name } : null,
             rental: rental ? {

@@ -13,7 +13,7 @@ const SCORE_TONE = { Excellent: 'ok', Good: 'ok', Fair: 'warn', Poor: 'crit' }
 
 // Overview: alarms and predictions first, then the energy picture and
 // the 30-day battery trend.
-export default function OverviewTab({ siteId, intel, alarms, stale, d, location, locationLoading }) {
+export default function OverviewTab({ siteId, intel, alarms, stale, d, location, locationLoading, onLocationChanged }) {
     const vrmFaults = [
         d.alarmReason && { key: 'ar', type: 'alarm', name: `Battery monitor alarm: ${d.alarmReason}`, device: 'Battery Monitor' },
         d.errorCode && { key: 'err', type: 'alarm', name: `Charger error: ${d.errorCode}`, device: 'Solar Charger' },
@@ -27,7 +27,7 @@ export default function OverviewTab({ siteId, intel, alarms, stale, d, location,
                 <BatteryHealthCard siteId={siteId} />
             </div>
             <div className="stack">
-                <LocationCard location={location} loading={locationLoading} />
+                <LocationCard location={location} loading={locationLoading} siteId={siteId} onChanged={onLocationChanged} />
                 <Card title="Active alarms" meta={allAlarms.length || null} flush>
                     {allAlarms.length === 0 ? <AllClear>No active alarms from the Victron system.</AllClear> : (
                         <div className="list">

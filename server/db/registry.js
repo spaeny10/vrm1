@@ -37,15 +37,19 @@ export async function applyRosterRepair(r) {
         try {
             await client.query('BEGIN');
             const moved = await client.query(
-                `INSERT INTO trailer_assignments (site_id, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at)
-                 SELECT $2, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at
+                `INSERT INTO trailer_assignments (site_id, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at, manual_latitude, manual_longitude, manual_position_at, manual_position_by)
+                 SELECT $2, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at, manual_latitude, manual_longitude, manual_position_at, manual_position_by
                  FROM trailer_assignments WHERE site_id = $1
                  ON CONFLICT (site_id) DO UPDATE SET
                    latitude = COALESCE(trailer_assignments.latitude, EXCLUDED.latitude),
                    longitude = COALESCE(trailer_assignments.longitude, EXCLUDED.longitude),
                    job_site_id = COALESCE(trailer_assignments.job_site_id, EXCLUDED.job_site_id),
                    manual_override = trailer_assignments.manual_override OR EXCLUDED.manual_override,
-                   ic2_device_id = COALESCE(trailer_assignments.ic2_device_id, EXCLUDED.ic2_device_id)`,
+                   ic2_device_id = COALESCE(trailer_assignments.ic2_device_id, EXCLUDED.ic2_device_id),
+               manual_latitude = COALESCE(trailer_assignments.manual_latitude, EXCLUDED.manual_latitude),
+               manual_longitude = COALESCE(trailer_assignments.manual_longitude, EXCLUDED.manual_longitude),
+               manual_position_at = COALESCE(trailer_assignments.manual_position_at, EXCLUDED.manual_position_at),
+               manual_position_by = COALESCE(trailer_assignments.manual_position_by, EXCLUDED.manual_position_by)`,
                 [r.from, r.to]
             );
             if (r.from < 0) {
@@ -54,7 +58,8 @@ export async function applyRosterRepair(r) {
                 // A VRM installation still exists for this id, so the poller would
                 // recreate the row. Keep it, but take it off the site and the map.
                 await client.query(
-                    `UPDATE trailer_assignments SET job_site_id = NULL, manual_override = FALSE, latitude = NULL, longitude = NULL WHERE site_id = $1`,
+                    `UPDATE trailer_assignments SET job_site_id = NULL, manual_override = FALSE, latitude = NULL, longitude = NULL,
+                         manual_latitude = NULL, manual_longitude = NULL, manual_position_at = NULL, manual_position_by = NULL WHERE site_id = $1`,
                     [r.from]
                 );
             }

@@ -39,7 +39,7 @@ import {
     getIssueTemplates, insertIssueTemplate, updateIssueTemplate,
     getMaintenanceCalendar,
     getCustomerSiteAccess, upsertCustomerSiteAccess,
-    updateTrailerGps, getGpsSuggestions, updateGpsSuggestionStatus, getPool,
+    updateTrailerGps, getPool,
     getTrailers, getTrailer, insertTrailer, updateTrailer,
     getRentals, getRental, insertRental, updateRental,
     insertRentalEvent, getRentalEvents,
@@ -83,7 +83,7 @@ import { fetchSolarIrradiance, computeAstronomicalPSH } from './services/weather
 import { loadSolarScoreConfig, loadFleetRules, computeTrailerIntelligence, computeHealthGrade, computeTechStatus, computeSocTrend } from './services/intelligence.js';
 import { updateDailyEnergy, seedDailyEnergyFromDb } from './services/energy.js';
 import { refreshTrailerJobSiteMap, computeAlerts, isRealDeficit, persistAlertHistory } from './services/alerts.js';
-import { checkGeofences, detectGpsChanges } from './services/geofence.js';
+import { checkGeofences } from './services/geofence.js';
 import { computeYesterdayMetrics, recountDailyBattery } from './services/analyticsJobs.js';
 import { seedRouterClients, clientsStatus } from './services/routerClients.js';
 import * as routerClientsDb from './db/routerClients.js';

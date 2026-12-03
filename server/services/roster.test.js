@@ -216,6 +216,25 @@ test('in service means on rent or out with a customer; the rest is the yard', ()
     assert.equal(issuesOf(res, 'unplaced')[0].unit, 'F-nowhere');
 });
 
+test('a position a person entered stands in for the router\'s', () => {
+    const yard = { id: 1, name: 'Big View HQ', is_headquarters: true, latitude: 37.679, longitude: -97.030 };
+    const base = { registry: [trailer(1, 'Trailer 618', 1004614)], jobSites: [yard], rentals: [], snapshots: [snap(1004614, 'Trailer 618')], routers: [] };
+    // no router position, nobody has entered one: nowhere
+    let u = resolveFleet({ ...base, assignments: [{ site_id: 1004614, job_site_id: null }] }).units[0];
+    assert.deepEqual([u.latitude, u.longitude, u.position], [null, null, null]);
+    // entered by hand, in Springfield MO: that is where it is, and it is out, not in the yard
+    u = resolveFleet({ ...base, assignments: [{ site_id: 1004614, job_site_id: null, manual_latitude: 37.2507, manual_longitude: -93.2449, manual_position_at: '1764700000000', manual_position_by: 'Aaron Stewart' }] }).units[0];
+    assert.deepEqual([u.latitude, u.longitude], [37.2507, -93.2449]);
+    assert.deepEqual(u.position, { source: 'manual', at: 1764700000000, by: 'Aaron Stewart', router: null });
+    assert.equal(u.placement, 'unknown');
+    // the router's own last position is kept beside it
+    u = resolveFleet({ ...base, assignments: [{ site_id: 1004614, job_site_id: null, latitude: 37.68, longitude: -97.03, manual_latitude: 37.2507, manual_longitude: -93.2449, manual_position_at: '1764700000000' }] }).units[0];
+    assert.deepEqual([u.latitude, u.position.source, u.position.router], [37.2507, 'manual', { latitude: 37.68, longitude: -97.03 }]);
+    // and a router position alone is the router's
+    u = resolveFleet({ ...base, assignments: [{ site_id: 1004614, job_site_id: null, latitude: 37.68, longitude: -97.03 }] }).units[0];
+    assert.deepEqual([u.latitude, u.position], [37.68, { source: 'router' }]);
+});
+
 test('a missing headquarters site is reported once', () => {
     const res = resolveFleet({
         registry: [trailer(1, 'X', 1), trailer(2, 'Y', 2)], snapshots: [snap(1, 'X'), snap(2, 'Y')],

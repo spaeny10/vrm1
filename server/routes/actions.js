@@ -1,11 +1,14 @@
 import { acknowledgeAction as dbAcknowledgeAction, unacknowledgeAction as dbUnacknowledgeAction } from '../db.js';
 import { TRAILER_SPECS, batteryFor } from '../config.js';
-import { getAcknowledgedActions, getUpcomingMaintenance, getBillingPastCalloff, getBillingAtHeadquarters, getUnbilledDeployedTrailers, getDeliveredNotBilling, getGpsSuggestions } from '../db.js';
+import { getAcknowledgedActions, getUpcomingMaintenance, getBillingPastCalloff, getBillingAtHeadquarters, getUnbilledDeployedTrailers, getDeliveredNotBilling } from '../db.js';
 import { fmtTempF, hasVrmData, todayStr } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
 import { computeAlerts } from '../services/alerts.js';
 import { isMonitored } from '../services/roster.js';
 import { dailyEnergy, dbAvailable, geofenceAlerts, snapshotCache } from '../state.js';
+
+// A distance a person can read: 320 m, 4.2 km, 280 km
+const far = (m) => (m < 1000 ? `${Math.round(m)} m` : m < 100000 ? `${Math.round(m / 100) / 10} km` : `${Math.round(m / 1000)} km`);
 
 export function registerActionsRoutes(app) {
 
@@ -158,23 +161,23 @@ app.get('/api/action-queue', async (req, res) => {
                     priority: 2,
                     category: 'location',
                     severity: 'warning',
-                    title: `Unassigned Trailer Near Site`,
-                    subtitle: `${gf.site_name}`,
+                    title: `${gf.site_name} is on no site, and is at ${gf.suggested_site.name}`,
+                    subtitle: `${far(gf.distance_m)} from that site's pin`,
                     site_id: siteId,
-                    details: `Trailer is ${gf.distance_m}m from ${gf.suggested_site.name}. Consider assigning it.`,
+                    details: `Put it on the site from the Sites page if that is where it is working.`,
                 });
             } else {
-                let detailsMsg = `Trailer is ${gf.distance_m}m from its assigned job site (geofence ${gf.geofence_radius_m || 500}m).`;
+                let detailsMsg = `Its router's position is outside the site's radius. If it was moved, put it on the site it is on now from the Sites page.`;
                 if (gf.suggested_site) {
-                    detailsMsg += ` Suggestion: Assign to ${gf.suggested_site.name} (${gf.suggested_site.distance_m}m away).`;
+                    detailsMsg += ` It is ${far(gf.suggested_site.distance_m)} from ${gf.suggested_site.name}.`;
                 }
                 actions.push({
                     key: `geofence:${siteId}`,
                     priority: 2,
                     category: 'location',
                     severity: 'critical',
-                    title: `Geofence breach: ${gf.distance_m}m from site`,
-                    subtitle: `${gf.site_name} — ${gf.job_site_name}`,
+                    title: `${gf.site_name} is ${far(gf.distance_m)} from its site`,
+                    subtitle: `Placed on ${gf.job_site_name}`,
                     site_id: siteId,
                     details: detailsMsg,
                 });
@@ -241,31 +244,6 @@ app.get('/api/action-queue', async (req, res) => {
                         severity: days >= 14 ? 'critical' : 'warning',
                         details: `Delivered ${days} day${days !== 1 ? 's' : ''} ago but billing has not started. Start billing on the Rentals page (or cancel if this delivery fell through).`,
                         created_at: now,
-                    });
-                }
-            } catch { }
-        }
-
-        // Source: Pending GPS relocation suggestions (approve/reject inline)
-        if (dbAvailable) {
-            try {
-                const suggestions = await getGpsSuggestions('pending');
-                for (const sg of suggestions) {
-                    const target = sg.suggestion_type === 'reassign_existing' && sg.suggested_job_site_name
-                        ? `Suggest reassigning to ${sg.suggested_job_site_name}.`
-                        : 'No nearby site matched — suggest creating a new job site.';
-                    actions.push({
-                        key: `gps:suggestion:${sg.id}`,
-                        priority: 2,
-                        category: 'location',
-                        title: `Trailer moved ${Math.round(sg.distance_km * 10) / 10} km — ${sg.site_name}`,
-                        subtitle: sg.current_job_site_name ? `Was at ${sg.current_job_site_name}` : 'Unassigned',
-                        site_id: sg.site_id,
-                        suggestion_id: sg.id,
-                        suggestion_type: sg.suggestion_type,
-                        severity: 'warning',
-                        details: `${target} Approving updates the trailer's job-site assignment.`,
-                        created_at: Number(sg.created_at) || now,
                     });
                 }
             } catch { }

@@ -1,110 +1,16 @@
 import { freezeState, getCachedWeather, warmWeather } from '../services/weather.js';
 import { FREEZE_THRESHOLD_C, IC2_CLIENT_ID, IC2_CLIENT_SECRET, IC2_GROUP_ID, IC2_ORG_ID } from '../config.js';
-import { getGpsSuggestions, getJobSites, getPool, getTrailerAssignments, insertAuditLog, insertJobSite, linkIc2Device, updateGpsSuggestionStatus, updateTrailerGps, upsertTrailerAssignment } from '../db.js';
+import { getJobSites, getTrailerAssignments, linkIc2Device, upsertTrailerAssignment } from '../db.js';
 import { getPepwaveForTrailer, hasVrmData } from '../lib/util.js';
 import { requireRole } from '../middleware/auth.js';
 import { checkGeofences } from '../services/geofence.js';
 import { ic2Fetch } from '../services/ic2Client.js';
 import { resolveIc2DeviceToSiteId } from '../services/ic2Poller.js';
+import { fixTime } from '../services/place.js';
+import { retireHandPositions } from '../services/position.js';
 import { dbAvailable, geofenceAlerts, gpsCache, ic2DeviceIdToSiteId, pepwaveCache, sitesCache, snapshotCache, weatherCache } from '../state.js';
 
 export function registerGpsRoutes(app) {
-
-// GET pending GPS change suggestions
-app.get('/api/gps-changes', requireRole('admin', 'technician'), async (req, res) => {
-    try {
-        const suggestions = await getGpsSuggestions('pending');
-        res.json({ suggestions });
-    } catch (err) {
-        console.error('Get GPS changes error:', err);
-        res.status(500).json({ error: 'Failed to fetch GPS change suggestions' });
-    }
-});
-
-// POST approve GPS change suggestion
-app.post('/api/gps-changes/:id/approve', requireRole('admin', 'technician'), async (req, res) => {
-    try {
-        const { id } = req.params;
-        const { create_new_site_name } = req.body;
-
-        // Get suggestion
-        const suggestionResult = await getPool().query('SELECT * FROM gps_change_suggestions WHERE id = $1', [id]);
-        if (suggestionResult.rows.length === 0) {
-            return res.status(404).json({ error: 'Suggestion not found' });
-        }
-
-        const suggestion = suggestionResult.rows[0];
-        if (suggestion.status !== 'pending') {
-            return res.status(400).json({ error: 'Suggestion already resolved' });
-        }
-
-        let targetJobSiteId = suggestion.suggested_job_site_id;
-
-        // If creating new site, create it first
-        if (suggestion.suggestion_type === 'create_new') {
-            const siteName = create_new_site_name || `New Site ${new Date().toISOString().slice(0, 10)}`;
-            const newSite = await insertJobSite({
-                name: siteName,
-                latitude: suggestion.new_latitude,
-                longitude: suggestion.new_longitude,
-                address: null,
-            });
-            targetJobSiteId = newSite.id;
-        }
-
-        // Update trailer assignment
-        await upsertTrailerAssignment(
-            suggestion.site_id,
-            suggestion.site_name,
-            suggestion.new_latitude,
-            suggestion.new_longitude,
-            targetJobSiteId
-        );
-
-        // Update GPS tracking
-        await updateTrailerGps(suggestion.site_id, suggestion.new_latitude, suggestion.new_longitude);
-
-        // Mark suggestion as approved
-        await updateGpsSuggestionStatus(id, 'approved', req.user.id);
-
-        // Clear geofence alert for this trailer since assignment changed
-        geofenceAlerts.delete(suggestion.site_id);
-
-        // Log to audit
-        await insertAuditLog('gps_suggestion', id, 'approved', {
-            site_name: suggestion.site_name,
-            target_job_site_id: targetJobSiteId,
-            distance_km: suggestion.distance_km
-        }, req.user.display_name);
-
-        res.json({ success: true, target_job_site_id: targetJobSiteId });
-    } catch (err) {
-        console.error('Approve GPS change error:', err);
-        res.status(500).json({ error: 'Failed to approve GPS change' });
-    }
-});
-
-// POST reject GPS change suggestion
-app.post('/api/gps-changes/:id/reject', requireRole('admin', 'technician'), async (req, res) => {
-    try {
-        const { id } = req.params;
-
-        const result = await updateGpsSuggestionStatus(id, 'rejected', req.user.id);
-
-        if (!result) {
-            return res.status(404).json({ error: 'Suggestion not found or already resolved' });
-        }
-        await getPool().query(
-            `UPDATE trailer_assignments SET last_gps_lat = $1, last_gps_lon = $2, last_gps_update = $3 WHERE site_id = $4`,
-            [result.new_latitude, result.new_longitude, Date.now(), result.site_id]
-        );
-
-        res.json({ success: true });
-    } catch (err) {
-        console.error('Reject GPS change error:', err);
-        res.status(500).json({ error: 'Failed to reject GPS change' });
-    }
-});
 
 // GET map data (lightweight for markers)
 app.get('/api/map/sites', async (req, res) => {
@@ -253,7 +159,7 @@ app.post('/api/gps/refresh', requireRole('admin', 'technician'), async (req, res
                         if (cached) { cached.latitude = loc.la; cached.longitude = loc.lo; }
 
                         const { siteId, siteName } = resolveIc2DeviceToSiteId(dev, vrmSites);
-                        gpsCache.set(siteId, { latitude: loc.la, longitude: loc.lo, updatedAt: Date.now() });
+                        gpsCache.set(siteId, { latitude: loc.la, longitude: loc.lo, updatedAt: Date.now(), fixAt: fixTime(dev) });
 
                         if (dbAvailable) {
                             await upsertTrailerAssignment(siteId, siteName, loc.la, loc.lo, null, dev.id);
@@ -269,10 +175,24 @@ app.post('/api/gps/refresh', requireRole('admin', 'technician'), async (req, res
         // Clear stale geofence alerts — GPS positions have changed
         geofenceAlerts.clear();
         checkGeofences().catch(err => console.error('  Post-GPS-refresh geofence check failed:', err.message));
+        if (dbAvailable) await retireHandPositions().catch(() => { });
 
         res.json({ success: true, updated, failed, total_gps_devices: gpsDevices.length });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// What InControl sends for one router's position, as it comes. Admin only: for checking.
+//   ?router=<the router's name in InControl>
+app.get('/api/debug/gps-loc', requireRole('admin'), async (req, res) => {
+    try {
+        const dev = pepwaveCache.get(String(req.query.router || ''));
+        if (!dev?.id) return res.status(404).json({ error: 'No router of that name' });
+        const loc = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/d/${dev.id}/loc`);
+        res.json({ router: dev.name, online: !!dev.online, last_online: dev.last_online || null, now: Date.now(), points: (loc.data || []).length, first: (loc.data || [])[0] || null, last: (loc.data || []).slice(-1)[0] || null });
+    } catch (err) {
+        res.status(502).json({ error: err.message });
     }
 });
 

@@ -1,9 +1,8 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useApiPolling } from '../hooks/useApiPolling'
-import { useToast } from '../components/ToastProvider'
 import { useAuth } from '../components/AuthProvider'
-import { fetchBoardTrailers, fetchRentals, fetchActionQueue, approveGpsChange, rejectGpsChange, apiGet } from '../api/vrm'
+import { fetchBoardTrailers, fetchRentals, fetchActionQueue, apiGet } from '../api/vrm'
 import { Page, Card, Stats, Stat, Dot, Badge, HealthBadge, AllClear, Loading, Icon } from '../ui'
 import RequestBadge from '../components/helpdesk/RequestBadge'
 import { HEALTH, fmtDate, fmtDateShort, daysSince, plural } from '../ui/format'
@@ -13,7 +12,6 @@ import { RentalActionButtons, useRentalEventFlow } from '../components/RentalLif
 // which trailers need someone on site.
 export default function FleetHome() {
     const navigate = useNavigate()
-    const toast = useToast()
     const { user } = useAuth()
     const canEdit = user?.role === 'admin' || user?.role === 'technician'
 
@@ -23,7 +21,7 @@ export default function FleetHome() {
     const maintFn = useCallback(() => apiGet('/maintenance'), [])
     const { data: board } = useApiPolling(boardFn, 60000)
     const { data: rentalsData, loading: rentalsLoading, refetch: refetchRentals } = useApiPolling(rentalsFn, 60000)
-    const { data: queue, refetch: refetchQueue } = useApiPolling(queueFn, 60000)
+    const { data: queue } = useApiPolling(queueFn, 60000)
     const { data: maint } = useApiPolling(maintFn, 120000)
 
     const flow = useRentalEventFlow(() => { refetchRentals() })
@@ -51,22 +49,6 @@ export default function FleetHome() {
         notReady: rows.filter(r => !r.in_service && !r.yard?.ready).length,
         movesDue: moves.deliveries.length + moves.pickups.length,
     }), [rows, moves])
-
-    const [resolving, setResolving] = useState(null)
-    const resolve = async (a, approve) => {
-        let name = null
-        if (approve && a.suggestion_type === 'create_new') {
-            name = prompt('No existing site is nearby. Name for the new job site:')
-            if (!name) return
-        }
-        setResolving(a.key)
-        try {
-            if (approve) await approveGpsChange(a.suggestion_id, name)
-            else await rejectGpsChange(a.suggestion_id)
-            toast.success(approve ? 'Relocation approved' : 'Relocation dismissed')
-            refetchQueue()
-        } catch (err) { toast.error(err.message) } finally { setResolving(null) }
-    }
 
     return (
         <Page title="Fleet operations" sub="Moves, decisions, and site visits for today">
@@ -96,7 +78,7 @@ export default function FleetHome() {
 
             <div className="grid-2">
                 <Card title="Decisions" meta={decisions.length || null} flush>
-                    {decisions.length === 0 ? <AllClear>No relocations or geofence breaches to review.</AllClear> : (
+                    {decisions.length === 0 ? <AllClear>No trailers away from their sites.</AllClear> : (
                         <div className="list">
                             {decisions.map(a => (
                                 <div key={a.key} className="list-row">
@@ -105,12 +87,7 @@ export default function FleetHome() {
                                         <div className="title">{a.title}</div>
                                         <div className="desc">{a.subtitle}{a.details ? ` — ${a.details}` : ''}</div>
                                     </div>
-                                    {a.suggestion_id && canEdit && (
-                                        <span className="btn-row">
-                                            <button className="btn sm primary" disabled={resolving === a.key} onClick={() => resolve(a, true)}>Approve</button>
-                                            <button className="btn sm ghost" disabled={resolving === a.key} onClick={() => resolve(a, false)}>Dismiss</button>
-                                        </span>
-                                    )}
+                                    {a.site_id != null && <Link to={`/trailer/${a.site_id}`} className="btn sm ghost">Open trailer <Icon name="chevron" /></Link>}
                                 </div>
                             ))}
                         </div>

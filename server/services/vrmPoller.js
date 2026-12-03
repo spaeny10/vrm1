@@ -23,7 +23,6 @@ import { syncOfflineRequests } from './autoRequests.js';
 import { computeAlerts, persistAlertHistory, refreshTrailerJobSiteMap } from './alerts.js';
 import { generateEmbeddingsAsync } from './embeddingsJob.js';
 import { computeYesterdayMetrics } from './analyticsJobs.js';
-import { detectGpsChanges } from './geofence.js';
 import { refreshMaintStatsCache } from './intelligence.js';
 
 // --- Background polling: VRM ---
@@ -313,13 +312,6 @@ export async function pollAllSites() {
         if (dbAvailable && pgvectorAvailable && isEmbeddingsConfigured() && snapshotCache.size > 0) {
             generateEmbeddingsAsync().catch(err =>
                 console.error('  Background embedding generation failed:', err.message)
-            );
-        }
-
-        // GPS change detection runs continuously during polling
-        if (dbAvailable && gpsCache.size > 0) {
-            detectGpsChanges().catch(err =>
-                console.error('  GPS change detection failed:', err.message)
             );
         }
 

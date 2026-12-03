@@ -115,6 +115,11 @@ export async function applySchema(client) {
         await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS last_gps_lat DOUBLE PRECISION`);
         await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS last_gps_lon DOUBLE PRECISION`);
         await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS last_gps_update BIGINT`);
+        // A position a person entered, for a trailer whose router is not reporting one (services/position.js)
+        await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS manual_latitude DOUBLE PRECISION`);
+        await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS manual_longitude DOUBLE PRECISION`);
+        await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS manual_position_at BIGINT`);
+        await client.query(`ALTER TABLE trailer_assignments ADD COLUMN IF NOT EXISTS manual_position_by TEXT`);
 
         console.log('  ✓ Job sites and trailer assignments tables ready');
 
@@ -281,6 +286,9 @@ export async function applySchema(client) {
         await client.query(`CREATE INDEX IF NOT EXISTS idx_gps_suggestions_status ON gps_change_suggestions(status)`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_gps_suggestions_site ON gps_change_suggestions(site_id)`);
         await client.query(`CREATE INDEX IF NOT EXISTS idx_gps_suggestions_created ON gps_change_suggestions(created_at DESC)`);
+        // OMNI no longer suggests moves from GPS (sites and moves are made by people). The ones still
+        // waiting are closed; the table stays as a record of the old ones.
+        await client.query(`UPDATE gps_change_suggestions SET status = 'superseded', resolved_at = $1 WHERE status = 'pending'`, [Date.now()]);
         // Older databases created these FKs without ON DELETE, which blocks deleting a site
         for (const col of ['current_job_site_id', 'suggested_job_site_id']) {
             const fk = `gps_change_suggestions_${col}_fkey`;

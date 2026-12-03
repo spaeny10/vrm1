@@ -53,15 +53,19 @@ export async function relinkSyntheticSite(syntheticId, realId) {
             [syntheticId, realId]
         );
         await client.query(
-            `INSERT INTO trailer_assignments (site_id, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at)
-             SELECT $2, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at
+            `INSERT INTO trailer_assignments (site_id, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at, manual_latitude, manual_longitude, manual_position_at, manual_position_by)
+             SELECT $2, site_name, latitude, longitude, job_site_id, ic2_device_id, manual_override, assigned_at, manual_latitude, manual_longitude, manual_position_at, manual_position_by
              FROM trailer_assignments WHERE site_id = $1
              ON CONFLICT (site_id) DO UPDATE SET
                latitude = COALESCE(trailer_assignments.latitude, EXCLUDED.latitude),
                longitude = COALESCE(trailer_assignments.longitude, EXCLUDED.longitude),
                job_site_id = COALESCE(trailer_assignments.job_site_id, EXCLUDED.job_site_id),
                manual_override = trailer_assignments.manual_override OR EXCLUDED.manual_override,
-               ic2_device_id = COALESCE(trailer_assignments.ic2_device_id, EXCLUDED.ic2_device_id)`,
+               ic2_device_id = COALESCE(trailer_assignments.ic2_device_id, EXCLUDED.ic2_device_id),
+               manual_latitude = COALESCE(trailer_assignments.manual_latitude, EXCLUDED.manual_latitude),
+               manual_longitude = COALESCE(trailer_assignments.manual_longitude, EXCLUDED.manual_longitude),
+               manual_position_at = COALESCE(trailer_assignments.manual_position_at, EXCLUDED.manual_position_at),
+               manual_position_by = COALESCE(trailer_assignments.manual_position_by, EXCLUDED.manual_position_by)`,
             [syntheticId, realId]
         );
         await client.query(`DELETE FROM trailer_assignments WHERE site_id = $1`, [syntheticId]);
@@ -124,31 +128,36 @@ export async function updateTrailerGps(siteId, latitude, longitude) {
     return result.rows[0] || null;
 }
 
-/**
- * Gets GPS change suggestions filtered by status
- */
-export async function getGpsSuggestions(status = 'pending') {
-    if (!pool) return [];
-    const result = await pool.query(
-        'SELECT * FROM gps_change_suggestions WHERE status = $1 ORDER BY created_at DESC',
-        [status]
-    );
-    return result.rows;
-}
+// ---- A position a person entered (services/position.js) ----
 
-/**
- * Updates GPS suggestion status (approve/reject)
- */
-export async function updateGpsSuggestionStatus(suggestionId, status, resolvedBy) {
+export async function setManualPosition(siteId, siteName, latitude, longitude, by) {
     if (!pool) return null;
     const result = await pool.query(
-        `UPDATE gps_change_suggestions
-         SET status = $2, resolved_at = $3, resolved_by = $4
-         WHERE id = $1
+        `INSERT INTO trailer_assignments (site_id, site_name, manual_latitude, manual_longitude, manual_position_at, manual_position_by, assigned_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $5)
+         ON CONFLICT (site_id) DO UPDATE SET manual_latitude = $3, manual_longitude = $4, manual_position_at = $5, manual_position_by = $6
          RETURNING *`,
-        [suggestionId, status, Date.now(), resolvedBy]
+        [siteId, siteName, latitude, longitude, Date.now(), by || null]
     );
-    return result.rows[0] || null;
+    return result.rows[0];
+}
+
+export async function clearManualPosition(siteIds) {
+    if (!pool || !siteIds?.length) return 0;
+    const result = await pool.query(
+        `UPDATE trailer_assignments SET manual_latitude = NULL, manual_longitude = NULL, manual_position_at = NULL, manual_position_by = NULL
+         WHERE site_id = ANY($1::int[]) AND manual_position_at IS NOT NULL`,
+        [siteIds]
+    );
+    return result.rowCount;
+}
+
+export async function getManualPositions() {
+    if (!pool) return [];
+    const result = await pool.query(
+        `SELECT site_id, site_name, manual_latitude, manual_longitude, manual_position_at FROM trailer_assignments WHERE manual_position_at IS NOT NULL`
+    );
+    return result.rows;
 }
 
 // ============================================================

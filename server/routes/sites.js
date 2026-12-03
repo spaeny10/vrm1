@@ -6,6 +6,7 @@ import { readableRecords } from '../services/voltageCheck.js';
 import { requireRole } from '../middleware/auth.js';
 import { buildTrailerBoard } from '../services/board.js';
 import { trailerLocation } from '../services/place.js';
+import { setPositionByHand, removeHandPosition } from '../services/position.js';
 import { lastVrmPoll } from '../services/vrmPoller.js';
 import { dbAvailable, pepwaveCache, setSitesCache, sitesCache, sitesCacheTime } from '../state.js';
 
@@ -74,6 +75,29 @@ app.get('/api/sites/:id/location', async (req, res) => {
         const row = (await buildTrailerBoard()).find(r => r.site_id === id || (r.site_ids || []).includes(id));
         if (!row) return res.status(404).json({ success: false, error: 'Trailer not found' });
         res.json({ success: true, location: await trailerLocation(row) });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// A person says where a trailer is, for one whose router is not reporting a position. It is shown as
+// entered by hand and gives way to the router's next position.
+//   body: { coords: "37.67888, -97.02977", check: true to only look the spot up }
+app.post('/api/sites/:id/position', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        const done = await setPositionByHand(Number(req.params.id), req.body || {}, req.user ? req.user.display_name : 'system');
+        if (done.error) return res.status(done.status || 400).json({ success: false, error: done.error });
+        res.json({ success: true, ...done });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.delete('/api/sites/:id/position', requireRole('admin', 'technician'), async (req, res) => {
+    try {
+        const done = await removeHandPosition(Number(req.params.id), req.user ? req.user.display_name : 'system');
+        if (done.error) return res.status(done.status || 400).json({ success: false, error: done.error });
+        res.json({ success: true, ...done });
     } catch (err) {
         res.status(500).json({ success: false, error: err.message });
     }

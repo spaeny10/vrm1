@@ -1,7 +1,7 @@
 import {
     gpsCache, geofenceAlerts, snapshotCache, pepwaveCache, dbAvailable, trailerJobSiteMap,
 } from '../state.js';
-import { getJobSites, getTrailerAssignments, getTrailersWithGps, updateTrailerGps, getPool } from '../db.js';
+import { getJobSites, getTrailerAssignments } from '../db.js';
 import { haversineMeters } from '../clustering.js';
 import { sendGeofenceEmail, isEmailConfigured } from '../email.js';
 
@@ -100,108 +100,5 @@ export async function checkGeofences() {
         }
     } catch (err) {
         console.error('  Geofence check error:', err.message);
-    }
-}
-
-export async function detectGpsChanges() {
-    if (!dbAvailable) return;
-
-    try {
-        const assignments = await getTrailerAssignments();
-        const jobSites = await getJobSites();
-
-        for (const assignment of assignments) {
-            // Skip manual overrides
-            if (assignment.manual_override) continue;
-
-            // Get current GPS from cache
-            const currentGps = gpsCache.get(assignment.site_id);
-            if (!currentGps) continue;
-
-            // Get last known GPS from assignment
-            const lastLat = assignment.last_gps_lat;
-            const lastLon = assignment.last_gps_lon;
-
-            // First GPS reading or no previous data - just update
-            if (!lastLat || !lastLon) {
-                await updateTrailerGps(assignment.site_id, currentGps.latitude, currentGps.longitude);
-                continue;
-            }
-
-            // Calculate distance moved
-            const distanceMeters = haversineMeters(lastLat, lastLon, currentGps.latitude, currentGps.longitude);
-            const distanceKm = distanceMeters / 1000;
-
-            // Threshold: 1km for significant movement
-            if (distanceKm >= 1.0) {
-                // Check if suggestion already exists and is pending
-                const existing = await getPool().query(
-                    'SELECT id FROM gps_change_suggestions WHERE site_id = $1 AND status = $2',
-                    [assignment.site_id, 'pending']
-                );
-
-                if (existing.rows.length > 0) continue; // Already has pending suggestion
-
-                // Find nearest job site to new location
-                let nearestSite = null;
-                let nearestDistance = Infinity;
-
-                for (const jobSite of jobSites) {
-                    if (!jobSite.latitude || !jobSite.longitude) continue;
-                    if (jobSite.id === assignment.job_site_id) continue; // Skip current site
-
-                    const dist = haversineMeters(
-                        currentGps.latitude, currentGps.longitude,
-                        jobSite.latitude, jobSite.longitude
-                    );
-
-                    if (dist < nearestDistance) {
-                        nearestDistance = dist;
-                        nearestSite = jobSite;
-                    }
-                }
-
-                // Determine suggestion type
-                let suggestionType = 'create_new';
-                let suggestedSiteId = null;
-                let suggestedSiteName = null;
-
-                // If nearest site is within 500m, suggest reassignment
-                if (nearestSite && nearestDistance < 500) {
-                    suggestionType = 'reassign_existing';
-                    suggestedSiteId = nearestSite.id;
-                    suggestedSiteName = nearestSite.name;
-                }
-
-                // Create suggestion
-                await getPool().query(
-                    `INSERT INTO gps_change_suggestions (
-                        site_id, site_name, old_latitude, old_longitude,
-                        new_latitude, new_longitude, distance_km,
-                        current_job_site_id, current_job_site_name,
-                        suggested_job_site_id, suggested_job_site_name,
-                        suggestion_type
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-                    [
-                        assignment.site_id,
-                        assignment.site_name,
-                        lastLat,
-                        lastLon,
-                        currentGps.latitude,
-                        currentGps.longitude,
-                        distanceKm,
-                        assignment.job_site_id,
-                        jobSites.find(js => js.id === assignment.job_site_id)?.name || null,
-                        suggestedSiteId,
-                        suggestedSiteName,
-                        suggestionType
-                    ]
-                );
-
-                console.log(`  📍 GPS change detected: ${assignment.site_name} moved ${distanceKm.toFixed(2)}km`);
-            }
-        }
-    } catch (err) {
-        console.error('  GPS change detection error:', err.message);
     }
 }

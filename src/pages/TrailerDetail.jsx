@@ -64,7 +64,7 @@ export default function TrailerDetail() {
 
     const d = useMemo(() => parseDiagnostics(diagData?.records || []), [diagData])
     // Where it is: the router's GPS position and the town it falls in
-    const { location, loading: locationLoading } = useTrailerLocation(siteId)
+    const { location, loading: locationLoading, refetch: refetchLocation } = useTrailerLocation(siteId)
     const alarms = alarmsData?.records || []
     const unit = row?.unit || systemName || device?.name || (isVrm ? `Trailer ${id}` : 'Router-only unit')
 
@@ -186,10 +186,10 @@ export default function TrailerDetail() {
 
             <div>
                 <Tabs tabs={tabs} value={tab} onChange={setTab} />
-                {tab === 'overview' && <OverviewTab siteId={siteId} intel={intel} alarms={alarms} stale={stale} d={d} location={location} locationLoading={locationLoading} />}
+                {tab === 'overview' && <OverviewTab siteId={siteId} intel={intel} alarms={alarms} stale={stale} d={d} location={location} locationLoading={locationLoading} onLocationChanged={refetchLocation} />}
                 {tab === 'history' && <HistoryTab siteId={siteId} />}
                 {/* a trailer with a router and no Cerbo has no overview: its position is shown with its network */}
-                {tab === 'network' && !isVrm && <div style={{ maxWidth: 520, marginBottom: 16 }}><LocationCard location={location} loading={locationLoading} /></div>}
+                {tab === 'network' && !isVrm && <div style={{ maxWidth: 520, marginBottom: 16 }}><LocationCard location={location} loading={locationLoading} siteId={siteId} onChanged={refetchLocation} /></div>}
                 {tab === 'network' && <NetworkTab device={device} />}
                 {tab === 'rental' && <RentalTab siteId={siteId} row={row} workspace={workspace} role={user?.role} onChanged={refetchBoard} />}
                 {tab === 'service' && <ServiceTab siteId={siteId} jobSiteId={site?.id} canEdit={canEdit} />}

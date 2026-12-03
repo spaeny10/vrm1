@@ -270,6 +270,9 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
         const withSite = placedRows.find(a => a.job_site_id);
         const takenOff = !withSite && placedRows.some(a => a.manual_override);
         const withGps = siteIds.map(id => assignmentById.get(id)).find(a => a?.latitude != null && a?.longitude != null);
+        // A position a person entered stands in for the router's until the router reports again
+        const byHand = placedRows.find(a => a.manual_latitude != null && a.manual_longitude != null) || null;
+        const at = byHand ? { latitude: byHand.manual_latitude, longitude: byHand.manual_longitude } : withGps || null;
         const rental = trailers.map(t => rentalByTrailer.get(t.id)).find(Boolean) || null;
         let site = withSite ? siteById.get(withSite.job_site_id) || null : null;
         let siteSource = site ? 'gps' : null;
@@ -286,7 +289,7 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
         else if (site && !site.is_headquarters) { inService = true; placement = 'customer_site'; }
         // On no site (Site Unknown) but last seen away from the yard: it is out somewhere and nobody has
         // said where. It stays watched until a person places it.
-        else if (!site && yard && withGps && km(Number(withGps.latitude), Number(withGps.longitude), Number(yard.latitude), Number(yard.longitude)) > NEAR_KM) { inService = true; placement = 'unknown'; }
+        else if (!site && yard && at && km(Number(at.latitude), Number(at.longitude), Number(yard.latitude), Number(yard.longitude)) > NEAR_KM) { inService = true; placement = 'unknown'; }
         else { inService = false; placement = site ? 'yard' : 'unplaced'; }
 
         // Assignment rows left behind on ids this trailer no longer reports under
@@ -338,7 +341,10 @@ export function resolveFleet({ registry = [], snapshots = [], routers = [], assi
             unit, site_id: siteId, site_ids: siteIds,
             trailer, duplicates, snap: v || null, router: r || null,
             assignment: withSite || null,
-            latitude: withGps?.latitude ?? null, longitude: withGps?.longitude ?? null,
+            latitude: at?.latitude ?? null, longitude: at?.longitude ?? null,
+            position: byHand
+                ? { source: 'manual', at: Number(byHand.manual_position_at) || null, by: byHand.manual_position_by || null, router: withGps ? { latitude: withGps.latitude, longitude: withGps.longitude } : null }
+                : withGps ? { source: 'router' } : null,
             site, site_source: siteSource, rental,
             in_service: inService, placement,
             hidden: retired && !rental,

@@ -11,7 +11,9 @@ import { snapshotCache } from '../state.js';
 import { rosterEntry, rosterEntryForRouter, routerLinkTarget } from './roster.js';
 import { pollRouterClients } from './routerClients.js';
 import * as clientsDb from '../db/routerClients.js';
-import { checkGeofences, detectGpsChanges } from './geofence.js';
+import { checkGeofences } from './geofence.js';
+import { fixTime } from './place.js';
+import { retireHandPositions } from './position.js';
 
 // A replaced Cerbo leaves an old installation with the same name in VRM, so
 // several can match. The trailer is the one that reported most recently.
@@ -282,7 +284,8 @@ export async function pollIc2Devices() {
                             }
                             // Resolve using stored IC2 device ID linkage, fall back to name match
                             const { siteId, siteName } = resolveIc2DeviceToSiteId(dev, vrmSites);
-                            gpsCache.set(siteId, { latitude: loc.la, longitude: loc.lo, updatedAt: Date.now() });
+                            // fixAt: when this position was last true. InControl goes on giving an offline router's last one.
+                            gpsCache.set(siteId, { latitude: loc.la, longitude: loc.lo, updatedAt: Date.now(), fixAt: fixTime(dev) });
                             if (siteId > 0) gpsMatched++;
                             if (dbAvailable) {
                                 try {
@@ -324,11 +327,9 @@ export async function pollIc2Devices() {
             }
         }
 
-        // GPS change detection runs continuously during IC2 polling
+        // A position a person entered gives way to one the trailer's router has reported since
         if (dbAvailable && gpsCache.size > 0) {
-            detectGpsChanges().catch(err =>
-                console.error('  GPS change detection failed:', err.message)
-            );
+            retireHandPositions().catch(err => console.error('  Hand-entered position check failed:', err.message));
         }
 
         // (GPS no longer makes sites or places trailers: people do, on the Sites page. A trailer that

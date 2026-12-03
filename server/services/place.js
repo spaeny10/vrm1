@@ -12,6 +12,7 @@ import { gpsCache, dbAvailable } from '../state.js';
 import { getPlace, savePlace } from '../db.js';
 import { getRoster } from './roster.js';
 import { km } from './siteSetup.js';
+import { parseDeviceTime } from '../lib/util.js';
 
 // A spot, to three decimal places of a degree (about 100 m)
 export const placeKey = (lat, lng) => `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)}`;
@@ -80,21 +81,82 @@ export async function placeFor(lat, lng) {
     return run;
 }
 
+// When a router's position was last true. InControl goes on giving the last position of a router that
+// is offline, so reading it now does not make it a position from now: an online router's is current,
+// an offline router's is from when it was last online (null when InControl does not say).
+//   dev: the router as InControl lists it (status, last_online)
+export function fixTime(dev, now = Date.now()) {
+    if (dev?.status === 'online' || dev?.online === true) return now;
+    return parseDeviceTime(dev?.last_online) ?? null;
+}
+
+// One half of a typed position: decimal degrees or degrees, minutes and seconds, with or without N/S/E/W
+function readAngle(text) {
+    const hemi = (text.match(/[NSEW]/i) || [])[0]?.toUpperCase() || null;
+    const nums = (text.replace(/[NSEW]/gi, ' ').match(/-?\d+(?:\.\d+)?/g) || []).map(Number);
+    if (!nums.length || nums.length > 3) return null;
+    const [d, m = 0, s = 0] = nums;
+    if (m < 0 || s < 0 || m >= 60 || s >= 60) return null;
+    let v = Math.abs(d) + m / 60 + s / 3600;
+    if (/^\s*-/.test(text) || hemi === 'S' || hemi === 'W') v = -v;
+    return { v, hemi };
+}
+
+// A position a person typed or pasted, as numbers: { latitude, longitude } or { error }.
+// Takes what map apps copy: "37.67888, -97.02977", "37.67888° N, 97.02977° W", 37°40'44.0"N 97°01'47.2"W
+export function parseCoords(input) {
+    const example = 'Enter a latitude and a longitude, like 37.67888, -97.02977.';
+    const text = String(input ?? '').trim().replace(/[()]/g, '');
+    if (!text) return { error: example };
+    let halves = text.split(/[,;]/).map(s => s.trim()).filter(Boolean);
+    if (halves.length !== 2) {
+        const lettered = text.match(/^(.*?[NS])\s*(.*[EW])$/i);
+        const spaced = text.split(/\s+/);
+        halves = lettered ? [lettered[1], lettered[2]] : spaced.length === 2 ? spaced : [];
+    }
+    if (halves.length !== 2) return { error: example };
+    let [a, b] = halves.map(readAngle);
+    if (!a || !b) return { error: example };
+    // "97.02977 W, 37.67888 N": the letters say which is which
+    if (a.hemi && 'EW'.includes(a.hemi) && b.hemi && 'NS'.includes(b.hemi)) [a, b] = [b, a];
+    if (Math.abs(a.v) > 90) return { error: 'Latitude comes first and is between -90 and 90. ' + example };
+    if (Math.abs(b.v) > 180) return { error: 'Longitude is between -180 and 180. ' + example };
+    if (a.v === 0 && b.v === 0) return { error: example };
+    const round = (n) => Math.round(n * 1e6) / 1e6;
+    return { latitude: round(a.v), longitude: round(b.v) };
+}
+
+// A router's position counts as current for this long after it was read
+const LIVE_MS = 20 * 60 * 1000;
+
 // Everything the trailer page shows about where a trailer is.
 //   row: its fleet board row
+// source 'router': the position its router sent (fix_at: when that was true; null means the stored,
+// last known one). source 'manual': a person entered it (fix_at: when, set_by: who), and router is
+// what the router last sent, if it ever sent one. can_set: a person may enter a position, which is
+// whenever the router is not sending a current one.
 export async function trailerLocation(row) {
-    if (!row || row.latitude == null || row.longitude == null) return { latitude: null, longitude: null };
+    if (!row) return { latitude: null, longitude: null, can_set: false };
+    const ids = row.site_ids?.length ? row.site_ids : row.site_id != null ? [row.site_id] : [];
+    const fixes = ids.map(id => gpsCache.get(id)?.fixAt).filter(Boolean);
+    const routerFixAt = fixes.length ? Math.max(...fixes) : null;
+    const routerLive = !!row.online && routerFixAt != null && Date.now() - routerFixAt < LIVE_MS;
+    const canSet = ids.length > 0 && !routerLive;
+    if (row.latitude == null || row.longitude == null) return { latitude: null, longitude: null, can_set: canSet, router_online: !!row.online };
     const lat = Number(row.latitude), lng = Number(row.longitude);
-    // When the router last sent a position (this run of the server); null means the stored, last known one
-    const fixes = (row.site_ids || [row.site_id]).map(id => gpsCache.get(id)?.updatedAt).filter(Boolean);
-    const fixAt = fixes.length ? Math.max(...fixes) : null;
+    const manual = row.position?.source === 'manual';
     const place = await placeFor(lat, lng);
     const site = row.site ? (getRoster().jobSites || []).find(s => s.id === row.site.id) : null;
     const pinned = site && site.latitude != null && site.longitude != null;
+    const theirs = manual ? row.position.router : null;
     return {
         latitude: lat, longitude: lng,
         city: place?.city ?? null, state: place?.state ?? null, label: place?.label ?? null, address: place?.address ?? null,
-        fix_at: fixAt, live: !!row.online && fixAt != null,
+        source: manual ? 'manual' : 'router',
+        fix_at: manual ? row.position.at : routerFixAt, live: !manual && routerLive,
+        set_by: manual ? row.position.by : null,
+        router: theirs ? { latitude: Number(theirs.latitude), longitude: Number(theirs.longitude), fix_at: routerFixAt } : null,
+        router_online: !!row.online, can_set: canSet,
         site: row.site ? {
             id: row.site.id, name: row.site.name, is_hq: !!row.site.is_hq,
             distance_km: pinned ? Math.round(km(lat, lng, Number(site.latitude), Number(site.longitude)) * 10) / 10 : null,
