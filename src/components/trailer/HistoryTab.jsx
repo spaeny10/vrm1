@@ -62,10 +62,10 @@ export default function HistoryTab({ siteId }) {
                         empty={!series.load.length}
                         data={{ datasets: [{ label: 'Load', data: series.load, borderColor: c.series[1], backgroundColor: alpha(c.series[1], 0.1), fill: true }] }}
                         options={baseOptions({ time: true, unit, yMin: 0, ySuffix: ' W' })} />
-                    <ChartCard title="Battery voltage" meta={series.volts.length ? `${stat(series.volts, min, 1)}–${stat(series.volts, max, 1)} V` : null}
+                    <ChartCard title="Battery voltage" meta={series.volts.length ? `${stat(series.volts, min, 2)}–${stat(series.volts, max, 2)} V` : null}
                         empty={!series.volts.length}
                         data={{ datasets: [{ label: 'Voltage', data: series.volts, borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08), fill: false }] }}
-                        options={baseOptions({ time: true, unit, ySuffix: ' V' })} />
+                        options={baseOptions({ time: true, unit, ySuffix: ' V', yDecimals: 2 })} />
                 </div>
             )}
         </div>

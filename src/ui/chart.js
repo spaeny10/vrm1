@@ -35,7 +35,9 @@ export function alpha(hex, a) {
 }
 
 // Base options: quiet axes, tabular tooltips, no legend unless asked.
-// opts: { time: true|false, unit: 'hour'|'day', yMin, yMax, ySuffix, legend, stacked }
+// opts: { time: true|false, unit: 'hour'|'day', yMin, yMax, ySuffix, yDecimals, legend, stacked }
+// yDecimals: how many decimal places the y axis and the tooltip show (a voltage axis otherwise prints
+// 26.700000000000003)
 export function baseOptions(opts = {}) {
     const c = chartColors()
     const x = opts.time
@@ -51,14 +53,14 @@ export function baseOptions(opts = {}) {
             tooltip: {
                 backgroundColor: cssVar('--surface-3'), titleColor: cssVar('--text'), bodyColor: cssVar('--text-2'),
                 borderColor: cssVar('--border-strong'), borderWidth: 1, padding: 10,
-                callbacks: opts.ySuffix ? { label: (ctx) => `${ctx.dataset.label ? ctx.dataset.label + ': ' : ''}${ctx.formattedValue}${opts.ySuffix}` } : undefined,
+                callbacks: opts.ySuffix ? { label: (ctx) => `${ctx.dataset.label ? ctx.dataset.label + ': ' : ''}${opts.yDecimals != null && ctx.parsed?.y != null ? Number(ctx.parsed.y).toFixed(opts.yDecimals) : ctx.formattedValue}${opts.ySuffix}` } : undefined,
             },
         },
         scales: {
             x: { ...x, stacked: !!opts.stacked, grid: { display: false }, ticks: { color: c.faint, maxRotation: 0, autoSkipPadding: 18 }, border: { color: c.grid } },
             y: {
                 stacked: !!opts.stacked, min: opts.yMin, max: opts.yMax, grid: { color: c.grid }, border: { display: false },
-                ticks: { color: c.faint, callback: opts.ySuffix ? (v) => `${v}${opts.ySuffix}` : undefined },
+                ticks: { color: c.faint, callback: opts.ySuffix ? (v) => `${opts.yDecimals != null ? Number(v).toFixed(opts.yDecimals) : v}${opts.ySuffix}` : undefined },
             },
         },
         elements: { point: { radius: 0, hoverRadius: 4 }, line: { borderWidth: 2, tension: 0.3 } },
