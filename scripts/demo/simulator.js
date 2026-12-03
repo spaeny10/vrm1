@@ -248,6 +248,35 @@ app.get('/rest/o/:org/g/:group/d/:id/loc', (req, res) => {
     res.json({ data: [{ la: pos.lat, lo: pos.lon, ts: ic2Stamp(taken) }] })
 })
 
+// InControl's connection tests: the group's profiles, and each router's results. One speed test a
+// day at 2 PM Central for as long as the router has been online; a weak-signal unit fails some.
+app.get('/rest/o/:org/g/:group/connection_test', (req, res) => {
+    res.json({ resp_code: 'SUCCESS', data: { profiles: [
+        { profile_id: 1, name: 'Daily speed test', profile_type: 'conn_test', enabled: true, primary_connection: 'cellular_wan', connection_name: 'Cellular',
+            test_types: [{ test_type: 'speedtest', upload_fail_rate: 10000, download_fail_rate: 50000 }], schedules: [{ schedule_type: 'daily', hour: 14, minute: 0 }], log_failed_test: true },
+    ], supported_products: [], unsupported_products: [] } })
+})
+app.get('/rest/o/:org/g/:group/d/:id/conn_test_reports', (req, res) => {
+    const t = byIc2Id.get(parseInt(req.params.id))
+    if (!t) return res.status(404).json({ resp_code: 'INVALID_INPUT' })
+    const c = cellular(t)
+    const lastOnline = c.online ? Date.now() : Date.now() - (staleDaysOf(t) || 2) * 86400000
+    const from = Date.parse(`${req.query.start || '1970-01-01T00:00:00'}Z`), to = Date.parse(`${req.query.end || '2100-01-01T00:00:00'}Z`)
+    const weak = t.seed > 0.82                  // these units sit in poor coverage
+    const base = weak ? 38 + t.seed * 30 : 140 + t.seed * 320
+    const data = []
+    for (let d = 44; d >= 0; d--) {
+        const day = new Date(Date.now() - d * 86400000)
+        const at = Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 20, 0, Math.round(t.seed * 50))    // 2 PM Central
+        if (at > lastOnline || at > Date.now() || at < from || at > to) continue
+        const wobble = 0.72 + (((t.ic2Id * 31 + d * 17) % 53) / 53) * 0.5
+        const down = Math.round(base * wobble * 100) / 100, up = Math.round((base * wobble * 0.16 + 3) * 100) / 100
+        data.push({ org_id: 'demo', group_id: 1, device_id: t.ic2Id, profile_id: 1, profile_name: 'Daily speed test', sn: `1934-SIM-${t.ic2Id}`, unixtime: Math.floor(at / 1000),
+            report_id: `${t.ic2Id}-${Math.floor(at / 86400000)}`, data: [{ type: 'speedtest', up, down, duration: 36 + (d % 5), sent: 0, received: 0, unit: 'Mbps', success: down >= 50 && up >= 10 }] })
+    }
+    res.json({ resp_code: 'SUCCESS', data })
+})
+
 // ---------- Odoo (read-only fake) ----------
 registerFakeOdoo(app, express)
 

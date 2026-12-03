@@ -94,6 +94,7 @@ import {
 } from './services/billing.js';
 import { pollAllSites } from './services/vrmPoller.js';
 import { resolveIc2DeviceToSiteId, pollIc2Devices } from './services/ic2Poller.js';
+import { pollSpeedTests } from './services/speedTests.js';
 import { buildDigestData, scheduleDigest } from './services/digest.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerUsersRoutes } from './routes/users.js';
@@ -464,6 +465,9 @@ async function start() {
     if (IC2_CLIENT_ID && IC2_CLIENT_SECRET) {
         setTimeout(pollIc2Devices, 5000);
         setInterval(pollIc2Devices, 5 * 60 * 1000);
+        // The routers' speed-test results, once the routers themselves have been read; then every two hours
+        setTimeout(() => pollSpeedTests().catch(() => { }), 4 * 60 * 1000);
+        setInterval(() => pollSpeedTests().catch(() => { }), 2 * 60 * 60 * 1000);
         console.log('InControl2 polling enabled');
     } else {
         console.warn('IC2_CLIENT_ID / IC2_CLIENT_SECRET not set — Pepwave polling disabled');

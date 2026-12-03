@@ -5,6 +5,7 @@ import { Card, KV, Badge, Seg, Empty, Loading, Dot } from '../../ui'
 import { fmtAgo, fmtDateTime, isoDate, toDate } from '../../ui/format'
 import { baseOptions, chartColors, alpha } from '../../ui/chart'
 import { RANGES, RANGE_OPTIONS, points, rsrpQuality, sinrQuality, fmtUptime, fmtMB } from './telemetry'
+import SpeedTests from './SpeedTests'
 
 // Network: Peplink router status, SIMs/WAN, and signal + data history.
 export default function NetworkTab({ device }) {
@@ -59,6 +60,7 @@ export default function NetworkTab({ device }) {
                     </div>
                 </Card>
             </div>
+            <SpeedTests device={device} />
             <NetworkHistory name={device.name} />
         </div>
     )

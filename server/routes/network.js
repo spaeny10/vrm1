@@ -1,4 +1,5 @@
-import { getPepwaveDailyUsage, getPepwaveHistory } from '../db.js';
+import { getPepwaveDailyUsage, getPepwaveHistory, getSpeedTests, speedTestCounts } from '../db.js';
+import { speedBar, speedTestStatus, pollSpeedTests } from '../services/speedTests.js';
 import { dbAvailable, lastIc2Poll, offlineTimestamps, pepwaveCache, routerClients } from '../state.js';
 import { summarizeRouter, clientsStatus } from '../services/routerClients.js';
 import { rosterEntryForRouter } from '../services/roster.js';
@@ -60,6 +61,32 @@ app.get('/api/debug/ic2', requireRole('admin'), async (req, res) => {
         res.json({ ok: true, asked: path, answer: await ic2Fetch(`${base}${path}`) });
     } catch (err) {
         res.json({ ok: false, asked: path, error: String(err.message).slice(0, 400) });
+    }
+});
+
+// A router's speed tests: the results of the test InControl runs on it, as OMNI has kept them,
+// oldest first, and the bar InControl holds the latest one's profile to.
+//   ?days=90 (1 to 365)
+app.get('/api/fleet/network/:name/speed-tests', async (req, res) => {
+    try {
+        const router = pepwaveCache.get(req.params.name);
+        if (!router) return res.status(404).json({ success: false, error: 'Device not found' });
+        const days = Math.min(365, Math.max(1, parseInt(req.query.days) || 90));
+        const tests = dbAvailable ? await getSpeedTests(router.id, Date.now() - days * 86400000) : [];
+        const latest = tests[tests.length - 1] || null;
+        res.json({ success: true, tests, bar: speedBar(latest?.profile_id), read_at: speedTestStatus.at });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// How reading speed tests from InControl is going, and how much is kept (admin only). ?run=1 reads now.
+app.get('/api/debug/speed-tests', requireRole('admin'), async (req, res) => {
+    try {
+        if (req.query.run) pollSpeedTests().catch(() => { });
+        res.json({ status: speedTestStatus, kept: await speedTestCounts() });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
     }
 });
 

@@ -975,6 +975,24 @@ export async function applySchema(client) {
         suggestion JSONB
       )
     `);
+        // Routers' speed-test results, read from InControl and kept (services/speedTests.js)
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS router_speed_tests (
+        report_id TEXT PRIMARY KEY,
+        router_id INTEGER NOT NULL,
+        router_name TEXT,
+        sn TEXT,
+        taken_at BIGINT NOT NULL,
+        profile_id INTEGER,
+        profile_name TEXT,
+        down_mbps DOUBLE PRECISION,
+        up_mbps DOUBLE PRECISION,
+        duration_s DOUBLE PRECISION,
+        success BOOLEAN,
+        read_at BIGINT NOT NULL
+      )
+    `);
+        await client.query(`CREATE INDEX IF NOT EXISTS idx_router_speed_tests_router ON router_speed_tests(router_id, taken_at DESC)`);
         // Places looked up for GPS positions (town, state), one row per spot of about 100 m
         await client.query(`
       CREATE TABLE IF NOT EXISTS place_cache (
