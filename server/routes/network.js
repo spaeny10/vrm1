@@ -48,6 +48,21 @@ app.get('/api/debug/ic2-clients', requireRole('admin'), async (req, res) => {
     }
 });
 
+// What InControl answers for any of its read addresses, as it comes (admin only): for finding out
+// what InControl holds before OMNI is taught to read it. Read-only: ic2Fetch only ever asks (GET).
+//   ?path=/d/123/loc            under this fleet's group
+//   ?scope=org&path=/d          under the organisation
+app.get('/api/debug/ic2', requireRole('admin'), async (req, res) => {
+    const path = String(req.query.path || '');
+    if (!/^\/[A-Za-z0-9_/.-]*(\?[A-Za-z0-9_=&.,:%+-]*)?$/.test(path) || path.includes('..')) return res.status(400).json({ error: 'path must look like /d/123/loc' });
+    const base = req.query.scope === 'org' ? `/rest/o/${IC2_ORG_ID}` : `/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}`;
+    try {
+        res.json({ ok: true, asked: path, answer: await ic2Fetch(`${base}${path}`) });
+    } catch (err) {
+        res.json({ ok: false, asked: path, error: String(err.message).slice(0, 400) });
+    }
+});
+
 // Debug: check bandwidth data source for a specific device
 app.get('/api/debug/bandwidth', (req, res) => {
     const sample = Array.from(pepwaveCache.values()).slice(0, 3).map(r => ({
