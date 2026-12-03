@@ -21,6 +21,10 @@ const registry = [
     { id: 305, unit_number: '730', vrm_site_id: 999999, status: 'on_rent' },
     // On rent with nothing linked
     { id: 306, unit_number: 'Trailer 750', vrm_site_id: null, status: 'on_rent' },
+    // Live at HQ but at 31%
+    { id: 308, unit_number: 'Trailer 760', vrm_site_id: 760760, status: 'available' },
+    // On rent: the Cerbo dropped off three days ago, the router an hour ago
+    { id: 309, unit_number: 'Trailer 770', vrm_site_id: 770770, status: 'on_rent' },
 ];
 const AUSTIN = 7, HQ = 9;
 const assignments = [
@@ -28,7 +32,8 @@ const assignments = [
     { site_id: 810619, job_site_id: AUSTIN }, { site_id: 798561, job_site_id: AUSTIN },
     { site_id: 983021, job_site_id: AUSTIN }, { site_id: 755841, job_site_id: AUSTIN },
     { site_id: -8, job_site_id: AUSTIN }, { site_id: -1, job_site_id: AUSTIN },
-    { site_id: 710710, job_site_id: AUSTIN }, { site_id: 730730, job_site_id: AUSTIN },
+    { site_id: 710710, job_site_id: AUSTIN }, { site_id: 730730, job_site_id: AUSTIN }, { site_id: 770770, job_site_id: AUSTIN },
+    { site_id: 760760, job_site_id: HQ },
     { site_id: 700700, job_site_id: HQ }, { site_id: 740740, job_site_id: HQ }, { site_id: 720720, job_site_id: HQ },
 ];
 mock.module('../db.js', {
@@ -70,6 +75,11 @@ snapshotCache.set(740740, snap(740740, 'Trailer 740', 5 * 60 * 1000, 91));
 snapshotCache.set(710710, snap(710710, 'Trailer 710', 5 * 24 * HOUR));
 snapshotCache.set(720720, snap(720720, 'Trailer 720', 5 * 24 * HOUR));
 snapshotCache.set(730730, snap(730730, 'Trailer 730', 5 * 60 * 1000));
+snapshotCache.set(760760, snap(760760, 'Trailer 760', 5 * 60 * 1000, 31));
+snapshotCache.set(770770, snap(770770, 'Trailer 770', 3 * 24 * HOUR, 60));
+const utc = (t) => new Date(t).toISOString().slice(0, 19).replace('T', ' ');
+pepwaveCache.set('Trailer 760', router(76, 'Trailer 760', true));
+pepwaveCache.set('Trailer 770', router(77, 'Trailer 770', false, { last_online: utc(now - HOUR) }));
 pepwaveCache.set('Trailer 619', router(156, 'Trailer 619', true));
 pepwaveCache.set('Trailer 572', router(96, 'Trailer 572', true));
 pepwaveCache.set('trailer 574 ', router(89, 'trailer 574 ', true)); // sloppy name in IC2
@@ -195,10 +205,10 @@ test('a rented trailer with nothing linked is visible, located by its rental', (
 
 test('fleet totals count trailers in service; the yard is counted apart', () => {
     const s = summarize(rows);
-    assert.equal(s.inactive, 3);
+    assert.equal(s.inactive, 4);                              // 700, 740, 760 at HQ and 560-BAD
     assert.equal(s.yard_ready, 1);
-    assert.equal(s.yard_not_ready, 2);
-    assert.equal(s.total, rows.length - 3);
+    assert.equal(s.yard_not_ready, 3);
+    assert.equal(s.total, rows.length - 4);
 });
 
 test('a long deficit streak on a full battery is watch, not attention', () => {
@@ -305,4 +315,42 @@ test('a battery that filled up is not called draining, whatever its midnight rea
     dailyEnergy.set(600, Object.fromEntries([day(2, 80), day(1, 60)]));
     assert.equal(computeSocTrend(600), null);
     for (const id of [559, 5016, 571, 600]) dailyEnergy.delete(id);
+});
+
+test('a trailer that just went dark shows when its router was last heard from, not when its Cerbo stopped', () => {
+    const r = byUnit('Trailer 770')[0];
+    assert.equal(r.health, 'offline');
+    assert.ok(Math.abs(r.last_seen - (now - HOUR)) < 2000, `last_seen ${(now - r.last_seen) / HOUR} h ago`);
+    // ...while a Cerbo that went quiet after its router keeps its own, later time
+    assert.ok(now - byUnit('Trailer 548')[0].last_seen < 12 * 24 * HOUR);
+});
+
+test('a unit at HQ with a low battery is not ready to deploy', () => {
+    const r = byUnit('Trailer 760')[0];
+    assert.equal(r.health, 'inactive');
+    assert.equal(r.yard.ready, false);
+    assert.equal(r.diagnosis, 'Battery at 31%: charge it before it ships');
+    assert.equal(summarize(rows).yard_ready, 1);              // Trailer 740 only
+});
+
+test('a unit at HQ missing cameras is not ready to deploy, once it has been short for a while', async () => {
+    const { routerClients } = await import('../state.js');
+    const { CAMERA_GRACE_MS } = await import('./routerClients.js');
+    const at = Date.now();
+    const today = new Date(at).toISOString().slice(0, 10);
+    const cam = (i) => [`CAM${i}`, { mac: `CAM${i}`, kind: 'camera', connection: 'ethernet', ip: `192.168.50.${35 + i}`, first_seen: at - 86400000, last_seen: at }];
+    const entry = (n, short) => ({ name: 'x', at, listed: true, clients: new Map(Array.from({ length: n }, (_, i) => cam(i))), peak: { [today]: n }, short_since: short });
+    try {
+        routerClients.set(74, entry(0, at - 2 * CAMERA_GRACE_MS));
+        let r = (await buildTrailerBoard()).find(x => x.unit === 'Trailer 740');
+        assert.equal(r.yard.ready, false);
+        assert.equal(r.diagnosis, '4 of 4 cameras not connected');
+        // a camera that only just dropped (rebooting) does not hold it back
+        routerClients.set(74, entry(3, at - 5 * 60 * 1000));
+        r = (await buildTrailerBoard()).find(x => x.unit === 'Trailer 740');
+        assert.equal(r.yard.ready, true);
+        assert.equal(r.diagnosis, 'Ready to deploy');
+    } finally {
+        routerClients.clear();
+    }
 });
