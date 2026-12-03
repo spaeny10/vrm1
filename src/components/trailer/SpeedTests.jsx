@@ -17,7 +17,11 @@ function median(list) {
     if (!s.length) return null
     return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2
 }
-const Result = ({ t }) => (t.success == null ? <span className="faint">—</span> : t.success ? <Badge tone="ok">Passed</Badge> : <Badge tone="crit">Failed</Badge>)
+// A test InControl recorded with no speed either way (0 down, 0 up) measured nothing: it did not get
+// through, which is not the same as a connection running at zero.
+const measured = (t) => Number(t.down_mbps) > 0 || Number(t.up_mbps) > 0
+const Result = ({ t }) => (!measured(t) ? <Badge tone="crit">No result</Badge>
+    : t.success == null ? <span className="faint">—</span> : t.success ? <Badge tone="ok">Passed</Badge> : <Badge tone="crit">Failed</Badge>)
 
 export default function SpeedTests({ device }) {
     const [range, setRange] = useState('30')
@@ -45,18 +49,20 @@ export default function SpeedTests({ device }) {
         return o
     }, [])
     const crit = cssVar('--crit')
-    const dots = (color) => shown.map(t => (t.success === false ? crit : color))
+    const ran = useMemo(() => shown.filter(measured), [shown])
+    const dots = (color) => ran.map(t => (t.success === false ? crit : color))
 
     const columns = [
         { key: 'when', label: 'Tested', render: t => <span>{fmtDateTime(t.taken_at)}</span> },
-        { key: 'down', label: 'Download', align: 'r', render: t => <span className="num">{mbps(t.down_mbps)}</span> },
-        { key: 'up', label: 'Upload', align: 'r', render: t => <span className="num">{mbps(t.up_mbps)}</span> },
+        { key: 'down', label: 'Download', align: 'r', render: t => (measured(t) ? <span className="num">{mbps(t.down_mbps)}</span> : <span className="faint">—</span>) },
+        { key: 'up', label: 'Upload', align: 'r', render: t => (measured(t) ? <span className="num">{mbps(t.up_mbps)}</span> : <span className="faint">—</span>) },
         { key: 'result', label: 'Result', render: t => <Result t={t} /> },
     ]
     const newestFirst = useMemo(() => [...shown].reverse(), [shown])
-    const failed = shown.filter(t => t.success === false).length
+    const failed = ran.filter(t => t.success === false).length
+    const noResult = shown.length - ran.length
     const barText = bar && (bar.down_mbps != null || bar.up_mbps != null)
-        ? `InControl fails a test under ${[bar.down_mbps != null && `${bar.down_mbps} Mbps down`, bar.up_mbps != null && `${bar.up_mbps} Mbps up`].filter(Boolean).join(' or ')}.`
+        ? `InControl fails a test under ${[bar.down_mbps != null && `${bar.down_mbps.toFixed(1)} Mbps down`, bar.up_mbps != null && `${bar.up_mbps.toFixed(1)} Mbps up`].filter(Boolean).join(' or ')}${bar.set_down_kbps != null && bar.set_up_kbps != null ? ` (set there as ${bar.set_down_kbps.toLocaleString()} and ${bar.set_up_kbps.toLocaleString()} kbps)` : ''}.`
         : null
 
     return (
@@ -78,22 +84,23 @@ export default function SpeedTests({ device }) {
                         <div style={{ minWidth: 0 }}>
                             <KV items={[
                                 ['Last test', `${fmtDateTime(latest.taken_at)} (${fmtAgo(latest.taken_at)})`],
-                                ['Download', <b key="d">{mbps(latest.down_mbps)}</b>],
-                                ['Upload', <b key="u">{mbps(latest.up_mbps)}</b>],
+                                ['Download', measured(latest) ? <b key="d">{mbps(latest.down_mbps)}</b> : '—'],
+                                ['Upload', measured(latest) ? <b key="u">{mbps(latest.up_mbps)}</b> : '—'],
                                 ['Result', <Result key="r" t={latest} />],
-                                shown.length > 1 && [`Typical download, last ${range} days`, mbps(median(shown.map(t => t.down_mbps)))],
-                                shown.length > 1 && [`Typical upload, last ${range} days`, mbps(median(shown.map(t => t.up_mbps)))],
-                                [`Tests, last ${range} days`, shown.length ? `${shown.length}${failed ? `, ${failed} failed` : ', none failed'}` : 'none'],
+                                ran.length > 1 && [`Typical download, last ${range} days`, mbps(median(ran.map(t => t.down_mbps)))],
+                                ran.length > 1 && [`Typical upload, last ${range} days`, mbps(median(ran.map(t => t.up_mbps)))],
+                                [`Tests, last ${range} days`, shown.length ? `${shown.length}${failed ? `, ${failed} failed` : ', none failed'}${noResult ? `, ${noResult} with no result` : ''}` : 'none'],
                             ]} />
-                            {shown.length > 1 && <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>Typical is the middle result (the median), so one odd test does not move it.</div>}
+                            {ran.length > 1 && <div className="faint" style={{ fontSize: 12, marginTop: 8 }}>Typical is the middle result (the median), so one odd test does not move it.</div>}
+                            {noResult > 0 && <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>"No result" is a test InControl recorded with no speed either way: it did not get through. Those are left out of the typical speeds and the chart.</div>}
                         </div>
                         <div style={{ minWidth: 0 }}>
-                            {shown.length === 0 ? <Empty compact title="No test in this period">The last one was {fmtAgo(latest.taken_at)}.</Empty> : (
+                            {ran.length === 0 ? <Empty compact title={shown.length ? 'No test in this period measured a speed' : 'No test in this period'}>The last test was {fmtAgo(latest.taken_at)}.</Empty> : (
                                 <div style={{ height: 230 }}>
                                     <Line data={{
                                         datasets: [
-                                            { label: 'Download', data: shown.map(t => ({ x: t.taken_at, y: t.down_mbps })), borderColor: c.accent, backgroundColor: alpha(c.accent, 0.1), pointBackgroundColor: dots(c.accent), pointBorderColor: dots(c.accent) },
-                                            { label: 'Upload', data: shown.map(t => ({ x: t.taken_at, y: t.up_mbps })), borderColor: c.series[2], pointBackgroundColor: dots(c.series[2]), pointBorderColor: dots(c.series[2]) },
+                                            { label: 'Download', data: ran.map(t => ({ x: t.taken_at, y: t.down_mbps })), borderColor: c.accent, backgroundColor: alpha(c.accent, 0.1), pointBackgroundColor: dots(c.accent), pointBorderColor: dots(c.accent) },
+                                            { label: 'Upload', data: ran.map(t => ({ x: t.taken_at, y: t.up_mbps })), borderColor: c.series[2], pointBackgroundColor: dots(c.series[2]), pointBorderColor: dots(c.series[2]) },
                                         ],
                                     }} options={options} />
                                 </div>

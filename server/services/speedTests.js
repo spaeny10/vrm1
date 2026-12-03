@@ -50,7 +50,11 @@ export function readSpeedTests(reports) {
 }
 
 // What each speed-test profile is held to, from the group's profiles: InControl fails a test under
-// these. (InControl gives the rates in kbps.) Map of profile_id -> { name, down_mbps, up_mbps, schedule }.
+// these. Map of profile_id -> { name, down_mbps, up_mbps, set_down_kbps, set_up_kbps, schedule }.
+//
+// The profile's rates are in kbps and InControl divides by 1024 to compare with a result in Mbps:
+// across 7,531 real results (production, 2026-12-03) with the setting at 50,000 / 10,000, the
+// lowest pass was 48.87 down and 9.79 up and the highest fail 48.82 and 9.75. 50,000 / 1024 = 48.83.
 export function readSpeedBars(profiles) {
     const bars = new Map();
     for (const p of Array.isArray(profiles) ? profiles : []) {
@@ -59,8 +63,9 @@ export function readSpeedBars(profiles) {
         const s = (p.schedules || [])[0] || null;
         bars.set(Number(p.profile_id), {
             name: p.name || null, enabled: p.enabled !== false,
-            down_mbps: num(t.download_fail_rate) != null ? t.download_fail_rate / 1000 : null,
-            up_mbps: num(t.upload_fail_rate) != null ? t.upload_fail_rate / 1000 : null,
+            down_mbps: num(t.download_fail_rate) != null ? Math.round(t.download_fail_rate / 1024 * 100) / 100 : null,
+            up_mbps: num(t.upload_fail_rate) != null ? Math.round(t.upload_fail_rate / 1024 * 100) / 100 : null,
+            set_down_kbps: num(t.download_fail_rate), set_up_kbps: num(t.upload_fail_rate),
             schedule: s ? { type: s.schedule_type || null, hour: num(s.hour), minute: num(s.minute) } : null,
         });
     }

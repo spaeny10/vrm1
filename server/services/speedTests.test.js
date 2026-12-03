@@ -39,16 +39,17 @@ test('only speed tests are kept, and a figure that can\'t be read is unknown', (
     assert.deepEqual(readSpeedTests({ error: 'nope' }), []);
 });
 
-test('the bar a test is held to comes from the profile, in Mbps', () => {
+test('the bar a test is held to comes from the profile, as InControl applies it', () => {
     // the group's profiles, as production gave them
     const bars = readSpeedBars([
         { profile_id: 1, name: 'Unnamed profile', enabled: true, primary_connection: 'cellular_wan', test_types: [{ test_type: 'speedtest', upload_fail_rate: 10000, download_fail_rate: 50000 }], schedules: [{ schedule_type: 'daily', hour: 14, minute: 0 }] },
         { profile_id: 4, name: 'SpeedFusion Score Test', enabled: true, test_types: [{ test_type: 'speedfusion_score' }], schedules: [{ schedule_type: 'daily', hour: 0, minute: 0 }] },
     ]);
     assert.deepEqual([...bars.keys()], [1]);
-    assert.deepEqual(bars.get(1), { name: 'Unnamed profile', enabled: true, down_mbps: 50, up_mbps: 10, schedule: { type: 'daily', hour: 14, minute: 0 } });
+    // set as 50,000 and 10,000 kbps: in the results' Mbps that is 48.83 and 9.77 (a 48.87 passed, a 48.82 failed)
+    assert.deepEqual(bars.get(1), { name: 'Unnamed profile', enabled: true, down_mbps: 48.83, up_mbps: 9.77, set_down_kbps: 50000, set_up_kbps: 10000, schedule: { type: 'daily', hour: 14, minute: 0 } });
     // a speed test with no bar set
-    assert.deepEqual(readSpeedBars([{ profile_id: 9, test_types: [{ test_type: 'speedtest' }] }]).get(9), { name: null, enabled: true, down_mbps: null, up_mbps: null, schedule: null });
+    assert.deepEqual(readSpeedBars([{ profile_id: 9, test_types: [{ test_type: 'speedtest' }] }]).get(9), { name: null, enabled: true, down_mbps: null, up_mbps: null, set_down_kbps: null, set_up_kbps: null, schedule: null });
     assert.equal(readSpeedBars(null).size, 0);
 });
 
