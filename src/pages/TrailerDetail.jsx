@@ -78,11 +78,11 @@ export default function TrailerDetail() {
     const intel = intelData?.intelligence || null
 
     // Metrics: live diagnostics first, board row as fallback
-    // The percentage: the BMS's own measured figure on the newer build; on the standard build OMNI's own,
-    // worked out from voltage, with the BMS's figure shown beside it, not used
+    // The percentage: the BMS's own measured figure on the newer build; on the standard build the BMS's own,
+    // held to the pack voltage at the ends of the curve; OMNI's own from voltage only when there is no BMS figure
     const soc = row?.soc ?? row?.last_soc ?? d.soc
     const bmsSoc = row?.bms_soc ?? d.soc
-    const measured = row?.soc_from === 'measured'
+    const measured = row?.soc_from === 'measured' || row?.soc_from === 'bms'
     const solarW = d.solarW ?? row?.solar_w
     // Solar today is OMNI's count since midnight (the board row); the Cerbo's own counter is the fallback
     const yieldToday = row?.yield_today_kwh ?? d.yieldToday

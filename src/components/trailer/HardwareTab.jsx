@@ -38,7 +38,7 @@ export default function HardwareTab({ system, d, device, row }) {
                     <Card title="Battery">
                         <KV items={[
                             ['Bank', `${fmtNum(b.capacity_ah)} Ah${b.build === 'new' ? ' (newer build)' : ''}`],
-                            ['Percentage from', row.soc_from === 'measured' ? 'The BMS (measured)' : row.soc_from === 'voltage' ? 'Pack voltage (OMNI’s estimate)' : '—'],
+                            ['Percentage from', row.soc_from === 'measured' ? 'The BMS (measured)' : row.soc_from === 'bms' ? 'The BMS (checked against voltage)' : row.soc_from === 'voltage' ? 'Pack voltage (OMNI’s estimate)' : '—'],
                             b.soh != null && ['Battery health', `${Math.round(b.soh)}%`],
                             modules != null && ['Modules', b.modules_offline ? <span key="m" style={{ color: 'var(--crit)' }}>{b.modules_online} of {modules} online</span> : `${b.modules_online} of ${modules} online`],
                             b.cell_min_v != null && b.cell_max_v != null && ['Cells', `${Number(b.cell_min_v).toFixed(2)}–${Number(b.cell_max_v).toFixed(2)} V`],

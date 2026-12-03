@@ -1,9 +1,19 @@
 // ============================================================
-// Battery state of charge, from voltage.
+// Battery state of charge.
 //
-// The percentage the trailers' BMS reports is not reliable (it drifts
-// and never corrects itself), so OMNI works out its own from the pack
-// voltage, using the usual LiFePO4 resting curve.
+// The standard build shows the battery BMS's own percentage, checked
+// against the pack voltage at the two ends of the curve, where voltage
+// can be trusted (checkedSoc). In between, a resting LiFePO4 pack sits
+// at 26.3 to 26.7 V from about 20% to 90%, so voltage cannot tell a
+// nearly empty battery from a nearly full one: every trailer resting
+// at 26.5 V read 76%, and on 2026-12-02 trailers whose BMS read 5% and
+// 12% under load showed 19% and 70% here. The trailers that went dark
+// that night (558, 599, 606, 624) had BMS figures of 0 to 6% before
+// they did. On the newer build the measured figure was already used
+// (battery.js: the voltage estimate ran 12 to 22 points high on 5016).
+//
+// Where there is no BMS figure, OMNI still works one out from the
+// pack voltage, using the usual LiFePO4 resting curve (estimateSoc).
 //
 // Voltage only tells the truth about a battery that is resting or
 // lightly loaded. While the sun is charging it the voltage sits well
@@ -46,16 +56,19 @@ export function socSql(col, cells = SOC_CELLS) {
     }
     return `(CASE ${parts.join(' ')} END)`;
 }
-// A stored reading's percentage: as recorded where it was OMNI's own ('voltage') or the measured figure of
-// the newer build ('measured'); the curve where only an old BMS figure was kept
+// Where a stored percentage came from, when it is to be taken as recorded: OMNI's own from voltage
+// ('voltage'), the newer build's measured figure ('measured'), or the standard build's BMS figure as
+// checked against the voltage ('bms'). Older rows with no source are put on the curve.
+const AS_RECORDED = ['voltage', 'measured', 'bms'];
+// A stored reading's percentage: as recorded where its source is known; the curve where only an old BMS figure was kept
 export const storedSocSql = (alias = '') => {
     const p = alias ? `${alias}.` : '';
-    return `(CASE WHEN ${p}raw_battery->>'soc_from' IN ('voltage', 'measured') THEN ${p}battery_soc ELSE COALESCE(${socSql(`${p}battery_voltage`)}, ${p}battery_soc) END)`;
+    return `(CASE WHEN ${p}raw_battery->>'soc_from' IN (${AS_RECORDED.map(f => `'${f}'`).join(', ')}) THEN ${p}battery_soc ELSE COALESCE(${socSql(`${p}battery_voltage`)}, ${p}battery_soc) END)`;
 };
 // The same for a row already read into memory
 export function withOwnSoc(row) {
     const from = row?.raw_battery?.soc_from ?? row?.soc_from;
-    if (!row || from === 'voltage' || from === 'measured') return row;
+    if (!row || AS_RECORDED.includes(from)) return row;
     const own = socFromVoltage(row.battery_voltage);
     return own == null ? row : { ...row, battery_soc: own, battery_soc_reported: row.battery_soc };
 }
@@ -88,4 +101,27 @@ export function estimateSoc(reading, prev, now, capacityWh) {
     const up = moved(Math.max(power, 0)) * 1.5 + 1 * hours;
     const down = moved(Math.max(-power, 0)) * 1.5 + 2 * hours;
     return round(Math.min(prev.soc + up, Math.max(prev.soc - down, target)));
+}
+
+// The standard build's percentage: the BMS's own figure, held to what the voltage says where the voltage is firm.
+//   bmsSoc:  what the BMS reports (percent)
+//   reading: { voltage (V), powerW (battery power, + = charging), chargeState (Victron code) }
+// Returns null when there is no BMS figure to go on (the caller then falls back to estimateSoc).
+//   - Low end: a pack that is not being charged and reads 30% or less on the curve (about 25.8 V) is low,
+//     whatever the BMS says, so the figure is never above the curve there. This catches a BMS that has
+//     drifted high.
+//   - High end: the charger in float with the voltage where a full pack could be means full. This catches
+//     a BMS that has drifted low. (With DVCC on the charger reports "external control" and never float;
+//     the BMS then resets itself when it reaches full.)
+// Between the two the BMS figure stands: the curve is too flat there to argue with it.
+export function checkedSoc(bmsSoc, reading = {}) {
+    const bms = Number(bmsSoc);
+    if (bmsSoc == null || bmsSoc === '' || !Number.isFinite(bms) || bms < 0 || bms > 100) return null;
+    const target = socFromVoltage(reading?.voltage);
+    if (target == null) return round(bms);
+    if (Number(reading.chargeState) === FLOAT && target >= 70) return 100;
+    const p = Number(reading.powerW);
+    const charging = Number.isFinite(p) && p > 0;
+    if (!charging && target <= 30) return round(Math.min(bms, target));
+    return round(bms);
 }
