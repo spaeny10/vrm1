@@ -152,14 +152,27 @@ const forecastInFlight = new Map();
 
 // Open-Meteo's answer as the site page shows it, or null when it has no weather in it.
 // Temperatures °C, wind km/h, rain mm, snow cm, as Open-Meteo gives them; the page converts.
+// Solar irradiance is global horizontal (the sun on a flat surface): W/m² now and hour by hour,
+// kWh/m² for a day (which is the same number as the day's peak sun hours).
 export function readForecast(json, threshold = FREEZE_THRESHOLD_C) {
     const c = json?.current, d = json?.daily;
     if (!c || !d || !Array.isArray(d.time) || d.time.length === 0) return null;
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     const at = (list, i) => num(list?.[i]);
     const tenth = (v) => (v == null ? null : Math.round(v * 10) / 10);
-    const next24 = (json.hourly?.temperature_2m || []).filter(v => typeof v === 'number');
+    // Hour by hour for the whole week, on the site's own clock. The next 24 hours start at the hour it is now.
+    const hours = Array.isArray(json.hourly?.time) ? json.hourly.time.map(String) : null;
+    const hourNow = hours && c.time ? hours.findIndex(t => t >= `${String(c.time).slice(0, 13)}:00`) : 0;
+    const from = hourNow < 0 ? (hours ? hours.length : 0) : hourNow;
+    const next24 = (json.hourly?.temperature_2m || []).slice(from, from + 24).filter(v => typeof v === 'number');
     const low24 = next24.length ? Math.min(...next24) : null;
+    const sun = Array.isArray(json.hourly?.shortwave_radiation) ? json.hourly.shortwave_radiation : null;
+    const sunOn = (date) => {
+        if (!hours || !sun) return null;
+        const list = [];
+        hours.forEach((t, i) => { if (t.startsWith(date)) list.push(num(sun[i])); });
+        return list.length ? list : null;
+    };
     return {
         timezone: json.timezone || null,
         timezone_abbreviation: json.timezone_abbreviation || null,
@@ -172,11 +185,16 @@ export function readForecast(json, threshold = FREEZE_THRESHOLD_C) {
             weather_code: num(c.weather_code), is_day: c.is_day == null ? null : c.is_day === 1,
             wind_kmh: num(c.wind_speed_10m), gust_kmh: num(c.wind_gusts_10m), wind_from_deg: num(c.wind_direction_10m),
             precipitation_mm: num(c.precipitation),
+            irradiance_wm2: num(c.shortwave_radiation),
         },
         low_24h_c: low24,
         freeze: freezeState(num(c.temperature_2m), low24, threshold),
         freeze_threshold_c: threshold,
-        days: d.time.map((date, i) => ({
+        days: d.time.map((date, i) => {
+            const hourly = sunOn(date);
+            const known = hourly ? hourly.filter(v => v != null) : [];
+            const mj = at(d.shortwave_radiation_sum, i);
+            return {
             date,
             weather_code: at(d.weather_code, i),
             high_c: at(d.temperature_2m_max, i), low_c: at(d.temperature_2m_min, i),
@@ -184,10 +202,14 @@ export function readForecast(json, threshold = FREEZE_THRESHOLD_C) {
             snow_cm: at(d.snowfall_sum, i),
             wind_max_kmh: at(d.wind_speed_10m_max, i), gust_max_kmh: at(d.wind_gusts_10m_max, i),
             // what a solar panel cares about: the day's sunlight as hours of full sun
-            peak_sun_hours: at(d.shortwave_radiation_sum, i) == null ? null : tenth(at(d.shortwave_radiation_sum, i) / 3.6),
+            peak_sun_hours: mj == null ? null : tenth(mj / 3.6),
+            irradiance_kwh_m2: mj == null ? null : Math.round(mj / 3.6 * 100) / 100,
+            irradiance_peak_wm2: known.length ? Math.max(...known) : null,
+            irradiance_hourly_wm2: hourly,
             sunshine_hours: at(d.sunshine_duration, i) == null ? null : tenth(at(d.sunshine_duration, i) / 3600),
             sunrise: d.sunrise?.[i] || null, sunset: d.sunset?.[i] || null,
-        })),
+            };
+        }),
     };
 }
 
@@ -200,9 +222,9 @@ export async function fetchSiteForecast(latitude, longitude) {
     if (cached && Date.now() - cached.fetchedAt < FORECAST_TTL) return { ...cached.data, fetched_at: cached.fetchedAt };
     if (!forecastInFlight.has(key)) {
         const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}`
-            + `&current=temperature_2m,apparent_temperature,relative_humidity_2m,cloud_cover,weather_code,is_day,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation`
+            + `&current=temperature_2m,apparent_temperature,relative_humidity_2m,cloud_cover,weather_code,is_day,wind_speed_10m,wind_gusts_10m,wind_direction_10m,precipitation,shortwave_radiation`
             + `&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,snowfall_sum,wind_speed_10m_max,wind_gusts_10m_max,shortwave_radiation_sum,sunshine_duration,sunrise,sunset`
-            + `&hourly=temperature_2m&forecast_hours=24&timezone=auto&forecast_days=7`;
+            + `&hourly=temperature_2m,shortwave_radiation&timezone=auto&forecast_days=7`;
         const request = (async () => {
             const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
             if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);

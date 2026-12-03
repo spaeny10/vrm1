@@ -271,7 +271,7 @@ a.list-row:hover, .list-row.clickable:hover { background: var(--surface-2); curs
 .soc .meter { width: 48px; }
 
 /* ---------------- Weather (site page) ---------------- */
-.wx { display: grid; grid-template-columns: minmax(230px, 280px) minmax(0, 1fr); gap: 22px; align-items: start; }
+.wx { display: grid; grid-template-columns: minmax(220px, 250px) minmax(0, 1fr); gap: 22px; align-items: start; }
 .wx-days { display: grid; grid-template-columns: repeat(7, minmax(86px, 1fr)); gap: 8px; overflow-x: auto; padding-bottom: 2px; }
 .wx-day { display: grid; justify-items: center; gap: 3px; padding: 10px 6px; border-radius: var(--radius-sm); border: 1px solid var(--border); text-align: center; min-width: 0; }
 .wx-day.today { background: var(--surface-2); }
@@ -279,6 +279,8 @@ a.list-row:hover, .list-row.clickable:hover { background: var(--surface-2); curs
 .wx-day svg { margin: 4px 0 2px; }
 .wx-word { font-size: 12px; color: var(--text-2); min-height: 2.5em; line-height: 1.25; display: flex; align-items: center; }
 .wx-temps { display: flex; gap: 7px; align-items: baseline; font-size: 14px; font-variant-numeric: tabular-nums; }
+.wx-sun { width: 100%; display: grid; justify-items: center; gap: 2px; }
+.wx-sun .wx-line.peak { font-size: 10.5px; }
 .wx-line { font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 900px) { .wx { grid-template-columns: minmax(0, 1fr); } }
 

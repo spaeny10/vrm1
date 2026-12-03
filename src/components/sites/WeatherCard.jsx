@@ -37,7 +37,22 @@ function rainText(d) {
     return parts.join(' · ') || null
 }
 
-function Day({ d, today, freezeAt }) {
+// The day's sun, hour by hour: a small curve, drawn to the same scale for every day of the week
+function SunCurve({ hours, scale }) {
+    if (!hours || !hours.length || !scale) return <div style={{ height: 22 }} />
+    const w = 48, h = 22, step = w / (hours.length - 1 || 1)
+    const y = (v) => h - 1 - Math.min(1, (v || 0) / scale) * (h - 3)
+    const line = hours.map((v, i) => `${i ? 'L' : 'M'}${(i * step).toFixed(1)} ${y(v).toFixed(1)}`).join(' ')
+    return (
+        <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" width="100%" height={h} aria-hidden="true" style={{ display: 'block', margin: '2px 0 0' }}>
+            <path d={`${line} L${w} ${h} L0 ${h} Z`} fill="var(--warn)" fillOpacity="0.22" stroke="none" />
+            <path d={line} fill="none" stroke="var(--warn)" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+        </svg>
+    )
+}
+const kwhM2 = (v) => (v == null ? null : `${v < 0.1 ? v.toFixed(2) : v.toFixed(1)} kWh/m²`)
+
+function Day({ d, today, freezeAt, sunScale }) {
     const { day, date } = dayLabel(d.date)
     const freezing = d.low_c != null && d.low_c <= freezeAt
     const rain = rainText(d)
@@ -58,8 +73,12 @@ function Day({ d, today, freezeAt }) {
                 {rain || '—'}
             </div>
             {snow != null && <div className="wx-line" style={{ color: 'var(--info)' }}>Snow {snow < 1 ? snow.toFixed(1) : Math.round(snow)} in</div>}
-            <div className="wx-line" title="Peak sun hours: the day's sunlight as hours of full sun, which is what the solar panels have to work with">
-                {d.peak_sun_hours != null ? `${d.peak_sun_hours.toFixed(1)} h sun` : '—'}
+            <div className="wx-sun" title={d.irradiance_kwh_m2 != null
+                ? `Solar irradiance on a flat surface: ${kwhM2(d.irradiance_kwh_m2)} for the day (${d.peak_sun_hours != null ? d.peak_sun_hours.toFixed(1) : '—'} peak sun hours)${d.irradiance_peak_wm2 != null ? `, peaking at ${Math.round(d.irradiance_peak_wm2)} W/m²` : ''}. This is what the panels have to work with.`
+                : 'Solar irradiance'}>
+                <SunCurve hours={d.irradiance_hourly_wm2} scale={sunScale} />
+                <div className="wx-line" style={{ color: 'var(--text-2)' }}>{kwhM2(d.irradiance_kwh_m2) || '—'}</div>
+                <div className="wx-line peak">{d.irradiance_peak_wm2 != null ? `peak ${Math.round(d.irradiance_peak_wm2)} W/m²` : '—'}</div>
             </div>
             <div className="wx-line" style={{ color: gusty ? 'var(--warn)' : 'var(--text-3)' }} title="Strongest wind and gust of the day">
                 {gusty ? `Gusts ${mph(d.gust_max_kmh)} mph` : d.wind_max_kmh != null ? `Wind ${mph(d.wind_max_kmh)} mph` : '—'}
@@ -93,11 +112,13 @@ export default function WeatherCard({ siteId }) {
     const wind = c.wind_kmh != null
         ? `${mph(c.wind_kmh)} mph${compass(c.wind_from_deg) ? ` from ${compass(c.wind_from_deg)}` : ''}${c.gust_kmh != null && mph(c.gust_kmh) > mph(c.wind_kmh) ? `, gusts ${mph(c.gust_kmh)}` : ''}`
         : null
+    // one scale for the week's sun curves, so a dull day looks dull beside a bright one
+    const sunScale = Math.max(0, ...w.days.map(d => d.irradiance_peak_wm2 || 0))
     const where = data.at?.from === 'trailer' ? `${data.at.unit}'s position (this site has no map pin)` : "the site's map pin"
     return (
         <Card title="Weather" meta={c.time ? `as of ${clock(c.time)}${tz ? ` ${tz}` : ''}` : null}
             foot={<span>
-                Forecast for {where}, in the site's own time{tz ? ` (${tz})` : ''}. Read {fmtAgo(w.fetched_at)}.
+                Forecast for {where}, in the site's own time{tz ? ` (${tz})` : ''}. Solar irradiance is the sun on a flat surface (global horizontal). Read {fmtAgo(w.fetched_at)}.
                 {' '}Weather data by <a className="link" href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>.
             </span>}>
             {w.stale && <div className="callout warn" style={{ marginBottom: 14 }}>Open-Meteo is not answering. This is the last reading, from {fmtAgo(w.fetched_at)}.</div>}
@@ -117,13 +138,14 @@ export default function WeatherCard({ siteId }) {
                             ['Wind', wind],
                             ['Humidity', c.humidity_pct != null ? `${Math.round(c.humidity_pct)}%` : null],
                             ['Cloud cover', c.cloud_cover_pct != null ? `${Math.round(c.cloud_cover_pct)}%` : null],
+                            ['Solar irradiance', c.irradiance_wm2 != null ? `${Math.round(c.irradiance_wm2)} W/m²` : null],
                             ['Low, next 24 h', w.low_24h_c != null ? fmtTempF(w.low_24h_c) : null],
                             today?.sunrise && today?.sunset ? ['Sunrise · sunset', `${clock(today.sunrise)} · ${clock(today.sunset)}`] : null,
                         ]} />
                     </div>
                 </div>
                 <div className="wx-days" role="list" aria-label="Seven-day forecast">
-                    {w.days.map((d, i) => <Day key={d.date} d={d} today={i === 0} freezeAt={w.freeze_threshold_c ?? 0} />)}
+                    {w.days.map((d, i) => <Day key={d.date} d={d} today={i === 0} freezeAt={w.freeze_threshold_c ?? 0} sunScale={sunScale} />)}
                 </div>
             </div>
         </Card>
