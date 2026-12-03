@@ -4,6 +4,8 @@ import { vrmFetch } from '../services/vrmClient.js';
 import { liveRecords, goneDevices } from '../services/diag.js';
 import { readableRecords } from '../services/voltageCheck.js';
 import { requireRole } from '../middleware/auth.js';
+import { buildTrailerBoard } from '../services/board.js';
+import { trailerLocation } from '../services/place.js';
 import { lastVrmPoll } from '../services/vrmPoller.js';
 import { dbAvailable, pepwaveCache, setSitesCache, sitesCache, sitesCacheTime } from '../state.js';
 
@@ -60,6 +62,20 @@ app.get('/api/sites/:id/diagnostics', async (req, res) => {
         res.json({ ...data, records: readableRecords(liveRecords(data.records)).records, devices_gone: goneDevices(data.records) });
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+// Where a trailer is: its router's GPS position, the town and state it falls in, and how far that is
+// from the site it is placed on. :id is any telemetry id the trailer is known by (negative for a
+// trailer with a router and no Cerbo).
+app.get('/api/sites/:id/location', async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const row = (await buildTrailerBoard()).find(r => r.site_id === id || (r.site_ids || []).includes(id));
+        if (!row) return res.status(404).json({ success: false, error: 'Trailer not found' });
+        res.json({ success: true, location: await trailerLocation(row) });
+    } catch (err) {
+        res.status(500).json({ success: false, error: err.message });
     }
 });
 

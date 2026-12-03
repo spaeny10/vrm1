@@ -6,13 +6,14 @@ import { Card, Badge, Empty, AllClear, Loading, Icon } from '../../ui'
 import { fmtAgo, fmtDateTime, fmtNum, toDate } from '../../ui/format'
 import { baseOptions, chartColors, alpha } from '../../ui/chart'
 import AlarmBadge from '../AlarmBadge'
+import LocationCard from './LocationCard'
 import { fmtWh } from './telemetry'
 
 const SCORE_TONE = { Excellent: 'ok', Good: 'ok', Fair: 'warn', Poor: 'crit' }
 
 // Overview: alarms and predictions first, then the energy picture and
 // the 30-day battery trend.
-export default function OverviewTab({ siteId, intel, alarms, stale, d }) {
+export default function OverviewTab({ siteId, intel, alarms, stale, d, location, locationLoading }) {
     const vrmFaults = [
         d.alarmReason && { key: 'ar', type: 'alarm', name: `Battery monitor alarm: ${d.alarmReason}`, device: 'Battery Monitor' },
         d.errorCode && { key: 'err', type: 'alarm', name: `Charger error: ${d.errorCode}`, device: 'Solar Charger' },
@@ -26,6 +27,7 @@ export default function OverviewTab({ siteId, intel, alarms, stale, d }) {
                 <BatteryHealthCard siteId={siteId} />
             </div>
             <div className="stack">
+                <LocationCard location={location} loading={locationLoading} />
                 <Card title="Active alarms" meta={allAlarms.length || null} flush>
                     {allAlarms.length === 0 ? <AllClear>No active alarms from the Victron system.</AllClear> : (
                         <div className="list">

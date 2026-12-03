@@ -967,6 +967,14 @@ export async function applySchema(client) {
         suggestion JSONB
       )
     `);
+        // Places looked up for GPS positions (town, state), one row per spot of about 100 m
+        await client.query(`
+      CREATE TABLE IF NOT EXISTS place_cache (
+        key TEXT PRIMARY KEY,
+        city TEXT, state TEXT, county TEXT, postcode TEXT, address TEXT, label TEXT,
+        looked_up_at BIGINT NOT NULL
+      )
+    `);
         // A site is a job somebody is paying for: the Odoo rental subscriptions it carries.
         // A subscription is on one site only; people put it there (services/sites.js).
         await client.query(`

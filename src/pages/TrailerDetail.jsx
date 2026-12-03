@@ -19,6 +19,7 @@ import RentalTab from '../components/trailer/RentalTab'
 import ServiceTab from '../components/trailer/ServiceTab'
 import NotesTab from '../components/trailer/NotesTab'
 import HardwareTab from '../components/trailer/HardwareTab'
+import LocationCard, { useTrailerLocation, mapsUrl } from '../components/trailer/LocationCard'
 
 const none = () => Promise.resolve(null)
 
@@ -62,6 +63,8 @@ export default function TrailerDetail() {
     }, [netData, row, systemName, isVrm, siteId])
 
     const d = useMemo(() => parseDiagnostics(diagData?.records || []), [diagData])
+    // Where it is: the router's GPS position and the town it falls in
+    const { location, loading: locationLoading } = useTrailerLocation(siteId)
     const alarms = alarmsData?.records || []
     const unit = row?.unit || systemName || device?.name || (isVrm ? `Trailer ${id}` : 'Router-only unit')
 
@@ -134,6 +137,7 @@ export default function TrailerDetail() {
                     <div className="faint" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                         {site ? <Link to={`/site/${site.id}`} className="link">{site.name}</Link> : <span>Unassigned</span>}
                         {customer && <><span>·</span><span className="muted">{customer.name}</span></>}
+                        {location?.latitude != null && <><span>·</span><a className="link" href={mapsUrl(location.latitude, location.longitude)} target="_blank" rel="noopener noreferrer" title="Open a map of where this trailer is" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="pin" size={13} />{location.label || 'Map'}</a></>}
                         <span>·</span>
                         <span>{lastData ? `Last data ${fmtAgo(lastData)}` : 'No data yet'}</span>
                     </div>
@@ -182,8 +186,10 @@ export default function TrailerDetail() {
 
             <div>
                 <Tabs tabs={tabs} value={tab} onChange={setTab} />
-                {tab === 'overview' && <OverviewTab siteId={siteId} intel={intel} alarms={alarms} stale={stale} d={d} />}
+                {tab === 'overview' && <OverviewTab siteId={siteId} intel={intel} alarms={alarms} stale={stale} d={d} location={location} locationLoading={locationLoading} />}
                 {tab === 'history' && <HistoryTab siteId={siteId} />}
+                {/* a trailer with a router and no Cerbo has no overview: its position is shown with its network */}
+                {tab === 'network' && !isVrm && <div style={{ maxWidth: 520, marginBottom: 16 }}><LocationCard location={location} loading={locationLoading} /></div>}
                 {tab === 'network' && <NetworkTab device={device} />}
                 {tab === 'rental' && <RentalTab siteId={siteId} row={row} workspace={workspace} role={user?.role} onChanged={refetchBoard} />}
                 {tab === 'service' && <ServiceTab siteId={siteId} jobSiteId={site?.id} canEdit={canEdit} />}
