@@ -24,11 +24,17 @@ const SEVERITY = { offline: 0, attention: 1, watch: 2, unknown: 3, good: 4, inac
 // When the trailer last sent anything. VRM time if there is a Cerbo (stale or
 // not, so a silent Cerbo shows how long it has been silent); otherwise the
 // router's last check-in. An offline router's poll time is not "last seen".
-function lastSeenFor(snap, pw) {
-    if (snap?.vrm_timestamp) return snap.vrm_timestamp;
+// Once the router is down too, it is whichever of the two was heard from last: a Cerbo that dropped off
+// days before its router did would otherwise make a trailer that went dark an hour ago look days gone.
+export function lastSeenFor(snap, pw) {
+    const routerSeen = pw?.online ? null : parseDeviceTime(pw?.last_online);
+    if (snap?.vrm_timestamp) return routerSeen != null ? Math.max(snap.vrm_timestamp, routerSeen) : snap.vrm_timestamp;
     if (pw?.online) return pw.timestamp || null;
-    return parseDeviceTime(pw?.last_online) ?? snap?.timestamp ?? null;
+    return routerSeen ?? snap?.timestamp ?? null;
 }
+
+// A unit is not ready to ship below this battery percentage
+export const YARD_MIN_SOC = 50;
 
 // A unit in the yard is never an outage. What matters there is whether it
 // could ship today.
@@ -39,7 +45,12 @@ function yardState(u, live, lastSeen) {
     if (live) {
         // No energy-deficit judgement here: panels in the yard may be covered, indoors or on shore power
         const ts = computeTechStatus(u.site_id, {}) || {};
-        return ts.status === 'attention' ? { ready: false, note: ts.reason } : { ready: true, note: 'Reporting normally' };
+        if (ts.status === 'attention') return { ready: false, note: ts.reason };
+        const soc = Number(u.snap?.battery_soc);
+        if (u.snap?.battery_soc != null && Number.isFinite(soc) && soc < YARD_MIN_SOC) {
+            return { ready: false, note: `Battery at ${Math.round(soc)}%: charge it before it ships` };
+        }
+        return { ready: true, note: 'Reporting normally' };
     }
     if (u.router?.online) {
         return u.snap ? { ready: false, note: 'Router online, Cerbo not reporting' } : { ready: true, note: 'Router online' };
@@ -79,8 +90,8 @@ export async function buildTrailerBoard() {
         const live = hasVrmData(snap);
         const lastSeen = lastSeenFor(snap, pw);
         const assessed = assess(u, alertsMap, live, lastSeen, roster.warming);
-        const { yard, cerbo_silent } = assessed;
-        let { health, diagnosis } = assessed;
+        const { cerbo_silent } = assessed;
+        let { health, diagnosis, yard } = assessed;
         // What the router sees plugged into it. Judged only while the router is online and has just reported.
         const seen = pw?.online && pw.id != null ? summarizeRouter(routerClients.get(pw.id), { unit: u.unit }) : null;
         const link = seen?.listed ? seen : null;
@@ -89,6 +100,11 @@ export async function buildTrailerBoard() {
             if (note) diagnosis = `${diagnosis}. ${note[0].toUpperCase()}${note.slice(1)}`;
         }
         const cams = link?.cameras || null;
+        // In the yard: a unit whose router sees fewer cameras than it should carry is not ready to ship
+        if (yard?.ready && cams && cams.missing > 0 && cams.missing_for_ms >= CAMERA_GRACE_MS) {
+            yard = { ready: false, note: `${cams.missing} of ${cams.expected} cameras not connected` };
+            diagnosis = yard.note;
+        }
         const meta = u.site_id != null ? vrmMeta.get(u.site_id) || null : null;
         const cameraFault = !!cams && u.in_service && health !== 'offline' && cams.missing > 0 && cams.missing_for_ms >= CAMERA_GRACE_MS && fleetRules.camera_missing === 'flag';
         if (cameraFault) {
