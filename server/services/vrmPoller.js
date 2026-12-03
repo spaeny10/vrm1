@@ -9,7 +9,7 @@ import { vrmFetch, extractDiagValue, extractVrmTimestamp } from './vrmClient.js'
 import { insertSnapshot, pruneOldData, upsertTrailerAssignment } from '../db.js';
 import { isConfigured as isEmbeddingsConfigured } from '../embeddings.js';
 import { updateDailyEnergy } from './energy.js';
-import { estimateSoc } from './soc.js';
+import { estimateSoc, checkedSoc, socFromVoltage } from './soc.js';
 import { readInstallation, shouldRead } from './vrmMeta.js';
 import { liveRecords, goneDevices, misreadSolar } from './diag.js';
 import { readableRecords, confirmVoltageCheck } from './voltageCheck.js';
@@ -129,15 +129,19 @@ export async function pollAllSites() {
                     const vrmTs = extractVrmTimestamp(allRecords);
 
                     // The percentage. On the newer build it is the measured one (the Cerbo's own battery figure, which
-                    // is what VRM shows). On the standard build it is OMNI's own, from the pack voltage, with the BMS's
-                    // figure kept beside it.
+                    // is what VRM shows). On the standard build it is the BMS's own, held to the pack voltage at the
+                    // two ends of the curve (soc.js checkedSoc). Only with no BMS figure at all is it OMNI's own, from
+                    // the pack voltage.
                     const reportedSoc = extractDiagValue(records, 'bs') ?? extractDiagValue(records, 'SOC');
                     const measuredSoc = battery.measured_soc;
+                    const chargeState = extractDiagValue(records, 'ScS');
+                    const bmsSoc = measuredSoc != null || monitorOut ? null
+                        : checkedSoc(reportedSoc, { voltage: batteryVoltage, powerW: battPower, chargeState });
                     // With the monitor out nothing measures the battery's current. Solar is the most that can be going
                     // in, so it bounds how fast the figure may rise. A figure worked out from the other voltage is not carried on.
                     const sameSource = !!before && (before.voltage_check?.issue === 'monitor_out') === monitorOut;
-                    const ownSoc = measuredSoc != null ? null : estimateSoc(
-                        { voltage: batteryVoltage, powerW: monitorOut ? solarW : battPower, chargeState: extractDiagValue(records, 'ScS') },
+                    const ownSoc = measuredSoc != null || bmsSoc != null ? null : estimateSoc(
+                        { voltage: batteryVoltage, powerW: monitorOut ? solarW : battPower, chargeState },
                         sameSource && before.soc_from === 'voltage' ? { soc: before.battery_soc, at: before.timestamp } : null,
                         Date.now(), batteryFor(site.name).total_wh);
 
@@ -146,9 +150,11 @@ export async function pollAllSites() {
                         site_name: site.name,
                         timestamp: Date.now(),
                         vrm_timestamp: vrmTs,
-                        battery_soc: measuredSoc ?? ownSoc ?? reportedSoc,
+                        battery_soc: measuredSoc ?? bmsSoc ?? ownSoc ?? reportedSoc,
                         battery_soc_reported: reportedSoc,
                         soc_from: measuredSoc != null ? 'measured' : ownSoc != null ? 'voltage' : 'bms',
+                        // What the pack voltage alone would say, for comparison (not shown as the percentage)
+                        soc_voltage: socFromVoltage(batteryVoltage),
                         // The battery itself: build, modules, cells, health, and the shunt beside the BMS
                         battery,
                         max_power_today_w: extractDiagValue(records, 'MCPT'),

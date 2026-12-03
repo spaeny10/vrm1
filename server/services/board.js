@@ -132,7 +132,8 @@ export async function buildTrailerBoard() {
             deficit_streak: u.in_service ? (alertsMap[u.site_id] || 0) : 0,
             soc: live ? snap.battery_soc : null,
             // Where the percentage comes from: 'measured' on the newer build (the BMS's own, which VRM shows),
-            // 'voltage' on the standard build (OMNI's own; what the BMS says is beside it, not relied on).
+            // 'bms' on the standard build (the BMS's own, held to the pack voltage at the ends of the curve),
+            // 'voltage' where there is no BMS figure (OMNI's own, from the pack voltage).
             // Beside it: the last figure when the trailer has gone quiet and the pack voltage.
             soc_from: snap?.soc_from ?? null,
             battery: snap?.battery ? {

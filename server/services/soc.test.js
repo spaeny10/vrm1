@@ -1,7 +1,7 @@
 // Battery percentage from voltage: the LiFePO4 curve, and how fast the figure may move.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { socFromVoltage, estimateSoc } from './soc.js';
+import { socFromVoltage, estimateSoc, checkedSoc, storedSocSql, withOwnSoc } from './soc.js';
 
 const CAP = 11776;                       // Wh
 const MIN = 60 * 1000, HOUR = 60 * MIN;
@@ -109,4 +109,46 @@ test('the battery bank: by what the Cerbo reports, else by number (5011 on carry
     const small = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, HOUR, batteryFor('Trailer 585').total_wh);
     const big = estimateSoc({ voltage: 26.9, powerW: 900, chargeState: 3 }, { soc: 45, at: 0 }, HOUR, batteryFor('Trailer 6001').total_wh);
     assert.ok(big < small, `${big} vs ${small}`);
+});
+
+test('standard build: the BMS figure stands where the curve is too flat to argue with it', () => {
+    // every resting pack at 26.5 V read 76% from voltage; the BMS's own figure is shown instead
+    assert.equal(checkedSoc(12, { voltage: 26.5, powerW: -110, chargeState: 0 }), 12);
+    assert.equal(checkedSoc(5, { voltage: 26.3, powerW: -119, chargeState: 252 }), 5);
+    assert.equal(checkedSoc(88, { voltage: 26.5, powerW: -40, chargeState: 252 }), 88);
+    // while charging, the voltage reads high: the BMS figure stands
+    assert.equal(checkedSoc(45, { voltage: 27.9, powerW: 900, chargeState: 252 }), 45);
+});
+
+test('standard build: a pack at the low knee is low, whatever the BMS says', () => {
+    // 25.6 V at rest is 20% on the curve: a BMS saying 60% has drifted high
+    assert.equal(checkedSoc(60, { voltage: 25.6, powerW: -120, chargeState: 0 }), 20);
+    assert.equal(checkedSoc(60, { voltage: 25.6, powerW: null, chargeState: 0 }), 20);
+    // ...but a lower BMS figure is kept
+    assert.equal(checkedSoc(8, { voltage: 25.6, powerW: -120, chargeState: 0 }), 8);
+    // ...and the knee is not judged while the sun is lifting the voltage off it
+    assert.equal(checkedSoc(60, { voltage: 25.6, powerW: 300, chargeState: 3 }), 60);
+});
+
+test('standard build: float near full means full', () => {
+    assert.equal(checkedSoc(64, { voltage: 26.9, powerW: 0, chargeState: 5 }), 100);
+    // a float flag on a pack at 25.3 V is not a full battery
+    near(checkedSoc(64, { voltage: 25.26, powerW: 0, chargeState: 5 }), 17.9, 0.2);
+});
+
+test('standard build: no usable BMS figure gives none (the voltage estimate is used instead)', () => {
+    for (const v of [null, undefined, '', 'abc', -1, 101]) assert.equal(checkedSoc(v, { voltage: 26.5 }), null, String(v));
+    // no voltage: the BMS figure as it is
+    assert.equal(checkedSoc(42, { voltage: null }), 42);
+    assert.equal(checkedSoc('37.5', {}), 37.5);
+});
+
+test('stored BMS figures are taken as recorded, not put back on the curve', () => {
+    assert.match(storedSocSql('ss'), /IN \('voltage', 'measured', 'bms'\)/);
+    const row = { battery_voltage: 26.5, battery_soc: 12, raw_battery: { soc_from: 'bms' } };
+    assert.equal(withOwnSoc(row), row);
+    // an old row with no source is still put on the curve
+    const old = withOwnSoc({ battery_voltage: 26.5, battery_soc: 12 });
+    near(old.battery_soc, 76.25);
+    assert.equal(old.battery_soc_reported, 12);
 });
