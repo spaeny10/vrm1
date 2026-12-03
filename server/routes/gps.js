@@ -6,9 +6,9 @@ import { requireRole } from '../middleware/auth.js';
 import { checkGeofences } from '../services/geofence.js';
 import { ic2Fetch } from '../services/ic2Client.js';
 import { resolveIc2DeviceToSiteId } from '../services/ic2Poller.js';
-import { fixTime } from '../services/place.js';
+import { gpsEntry, settleFixTimes } from '../services/place.js';
 import { retireHandPositions } from '../services/position.js';
-import { dbAvailable, geofenceAlerts, gpsCache, ic2DeviceIdToSiteId, pepwaveCache, sitesCache, snapshotCache, weatherCache } from '../state.js';
+import { dbAvailable, geofenceAlerts, gpsCache, ic2Clock, ic2DeviceIdToSiteId, pepwaveCache, sitesCache, snapshotCache, weatherCache } from '../state.js';
 
 export function registerGpsRoutes(app) {
 
@@ -159,7 +159,7 @@ app.post('/api/gps/refresh', requireRole('admin', 'technician'), async (req, res
                         if (cached) { cached.latitude = loc.la; cached.longitude = loc.lo; }
 
                         const { siteId, siteName } = resolveIc2DeviceToSiteId(dev, vrmSites);
-                        gpsCache.set(siteId, { latitude: loc.la, longitude: loc.lo, updatedAt: Date.now(), fixAt: fixTime(dev) });
+                        gpsCache.set(siteId, gpsEntry(loc, dev));
 
                         if (dbAvailable) {
                             await upsertTrailerAssignment(siteId, siteName, loc.la, loc.lo, null, dev.id);
@@ -175,6 +175,7 @@ app.post('/api/gps/refresh', requireRole('admin', 'technician'), async (req, res
         // Clear stale geofence alerts — GPS positions have changed
         geofenceAlerts.clear();
         checkGeofences().catch(err => console.error('  Post-GPS-refresh geofence check failed:', err.message));
+        settleFixTimes();
         if (dbAvailable) await retireHandPositions().catch(() => { });
 
         res.json({ success: true, updated, failed, total_gps_devices: gpsDevices.length });
@@ -190,7 +191,9 @@ app.get('/api/debug/gps-loc', requireRole('admin'), async (req, res) => {
         const dev = pepwaveCache.get(String(req.query.router || ''));
         if (!dev?.id) return res.status(404).json({ error: 'No router of that name' });
         const loc = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/d/${dev.id}/loc`);
-        res.json({ router: dev.name, online: !!dev.online, last_online: dev.last_online || null, now: Date.now(), points: (loc.data || []).length, first: (loc.data || [])[0] || null, last: (loc.data || []).slice(-1)[0] || null });
+        // ...and the router itself as InControl lists it, with the clock offset OMNI has worked out
+        const raw = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/d/${dev.id}`).catch(err => ({ error: err.message }));
+        res.json({ router: dev.name, online: !!dev.online, last_online: dev.last_online || null, now: Date.now(), clock_offset_ms: ic2Clock.offsetMs, points: (loc.data || []).length, last: (loc.data || []).slice(-1)[0] || null, device: raw?.data ?? raw });
     } catch (err) {
         res.status(502).json({ error: err.message });
     }

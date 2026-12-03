@@ -19,6 +19,9 @@ export const ic2DeviceIdToName = new Map();    // ic2DeviceId -> deviceName (for
 
 // GPS cache: siteId -> { latitude, longitude, updatedAt }
 export const gpsCache = new Map();
+// How far InControl's clock is from UTC, in ms (it stamps times in its own zone, without saying which):
+// read off the online routers each poll (services/place.js). null until the first poll.
+export const ic2Clock = { offsetMs: null };
 
 // Trailer to job site mapping: siteId -> job_site_name
 export const trailerJobSiteMap = new Map();

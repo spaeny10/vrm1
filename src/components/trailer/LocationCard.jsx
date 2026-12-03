@@ -44,7 +44,7 @@ export function useTrailerLocation(siteId) {
 // How current the position is, for the card's corner
 function ageText(location) {
     if (location.source === 'manual') return 'entered by hand'
-    if (location.live) return `from the router ${fmtAgo(location.fix_at)}`
+    if (location.live) return `GPS ${fmtAgo(location.fix_at)}`
     if (location.fix_at) return `last known, ${fmtAgo(location.fix_at)}`
     return 'last known position'
 }
@@ -175,9 +175,9 @@ export default function LocationCard({ location, loading, siteId, onChanged }) {
                 ) : !location.live && (
                     <div style={{ fontSize: 12.5, color: 'var(--text-3)' }}>
                         {location.router_online
-                            ? 'The router is online but OMNI has not read its position yet.'
+                            ? (location.fix_at ? `The router is online but has not taken a new GPS position since ${fmtAgo(location.fix_at)}.` : 'The router is online. OMNI has not read its position since it restarted; this is the last one stored.')
                             : location.fix_at
-                                ? `The router is offline. This is where it was when it was last online, ${fmtAgo(location.fix_at)}.`
+                                ? `The router is offline. This is the last position it took, ${fmtAgo(location.fix_at)}.`
                                 : 'The router is offline. This is the last position it sent.'}
                     </div>
                 )}

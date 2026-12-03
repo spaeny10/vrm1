@@ -12,7 +12,7 @@ import { rosterEntry, rosterEntryForRouter, routerLinkTarget } from './roster.js
 import { pollRouterClients } from './routerClients.js';
 import * as clientsDb from '../db/routerClients.js';
 import { checkGeofences } from './geofence.js';
-import { fixTime } from './place.js';
+import { gpsEntry, settleFixTimes } from './place.js';
 import { retireHandPositions } from './position.js';
 
 // A replaced Cerbo leaves an old installation with the same name in VRM, so
@@ -284,8 +284,8 @@ export async function pollIc2Devices() {
                             }
                             // Resolve using stored IC2 device ID linkage, fall back to name match
                             const { siteId, siteName } = resolveIc2DeviceToSiteId(dev, vrmSites);
-                            // fixAt: when this position was last true. InControl goes on giving an offline router's last one.
-                            gpsCache.set(siteId, { latitude: loc.la, longitude: loc.lo, updatedAt: Date.now(), fixAt: fixTime(dev) });
+                            // with fixAt: when the router took this position. InControl goes on giving an offline router's last one.
+                            gpsCache.set(siteId, gpsEntry(loc, dev));
                             if (siteId > 0) gpsMatched++;
                             if (dbAvailable) {
                                 try {
@@ -326,6 +326,9 @@ export async function pollIc2Devices() {
                 offlineTimestamps.delete(cachedName);
             }
         }
+
+        // Date every position by InControl's clock, now that all the routers have been read
+        settleFixTimes();
 
         // A position a person entered gives way to one the trailer's router has reported since
         if (dbAvailable && gpsCache.size > 0) {

@@ -8,7 +8,7 @@
 // never looked up again. Nominatim allows one request a second: the
 // lookups queue.
 // ============================================================
-import { gpsCache, dbAvailable } from '../state.js';
+import { gpsCache, dbAvailable, ic2Clock } from '../state.js';
 import { getPlace, savePlace } from '../db.js';
 import { getRoster } from './roster.js';
 import { km } from './siteSetup.js';
@@ -81,13 +81,47 @@ export async function placeFor(lat, lng) {
     return run;
 }
 
-// When a router's position was last true. InControl goes on giving the last position of a router that
-// is offline, so reading it now does not make it a position from now: an online router's is current,
-// an offline router's is from when it was last online (null when InControl does not say).
-//   dev: the router as InControl lists it (status, last_online)
-export function fixTime(dev, now = Date.now()) {
-    if (dev?.status === 'online' || dev?.online === true) return now;
-    return parseDeviceTime(dev?.last_online) ?? null;
+// InControl stamps a position with the time the router took it (`ts`), in InControl's own clock and
+// without a zone (for this fleet, U.S. Central). How far that clock is from UTC is read off the
+// routers that are online: an online router's position is minutes old, so the gap between its stamp
+// read as UTC and now is the offset plus those minutes. Offsets come in quarter hours, and a stamp is
+// never from the future, so the offset is the smallest quarter hour a fair share of them agree on.
+//   stamps: the `ts` of each online router's position. Returns ms, or null when there are too few.
+export function ic2ClockOffset(stamps, now = Date.now()) {
+    const Q = 15 * 60000;
+    const gaps = stamps.map(s => parseDeviceTime(s)).filter(t => t != null).map(t => now - t);
+    if (gaps.length < 3) return null;
+    const votes = new Map();
+    for (const g of gaps) { const q = Math.floor((g + 2 * 60000) / Q); votes.set(q, (votes.get(q) || 0) + 1); }
+    const need = Math.max(2, Math.ceil(gaps.length * 0.1));
+    const agreed = [...votes.entries()].filter(([, n]) => n >= need).map(([q]) => q).sort((a, b) => a - b);
+    if (!agreed.length || Math.abs(agreed[0] * Q) > 14 * 3600000) return null;
+    return agreed[0] * Q;
+}
+
+// When a router's position was taken. InControl goes on giving the last position of a router that
+// has gone offline, or lost its view of the sky, so reading it now does not make it a position from now.
+//   loc: the position as InControl gives it (ts); dev: the router (status); offsetMs: ic2ClockOffset
+// Without a usable stamp, an online router's position is taken as of when it was read, and an
+// offline router's has no known age.
+export function fixTime(loc, dev, offsetMs, readAt = Date.now()) {
+    const stamp = offsetMs == null ? null : parseDeviceTime(loc?.ts);
+    if (stamp != null) return Math.min(stamp + offsetMs, readAt);
+    return dev?.status === 'online' || dev?.online === true ? readAt : null;
+}
+
+// One router's position, as the pollers keep it
+export function gpsEntry(loc, dev, readAt = Date.now()) {
+    return { latitude: loc.la, longitude: loc.lo, updatedAt: readAt, stamp: loc.ts ?? null, online: dev?.status === 'online', fixAt: fixTime(loc, dev, ic2Clock.offsetMs, readAt) };
+}
+
+// After every router has been read: settle InControl's clock from the online ones, then date each position by it
+export function settleFixTimes(now = Date.now()) {
+    const kept = [...gpsCache.values()].filter(g => g.stamp !== undefined);
+    const offset = ic2ClockOffset(kept.filter(g => g.online && g.stamp).map(g => g.stamp), now);
+    if (offset != null) ic2Clock.offsetMs = offset;
+    for (const g of kept) g.fixAt = fixTime({ ts: g.stamp }, { online: g.online }, ic2Clock.offsetMs, g.updatedAt);
+    return ic2Clock.offsetMs;
 }
 
 // One half of a typed position: decimal degrees or degrees, minutes and seconds, with or without N/S/E/W
@@ -126,8 +160,9 @@ export function parseCoords(input) {
     return { latitude: round(a.v), longitude: round(b.v) };
 }
 
-// A router's position counts as current for this long after it was read
-const LIVE_MS = 20 * 60 * 1000;
+// A router's position counts as current for this long after the router took it. (A parked router
+// sends a new one every few minutes to half an hour.)
+const LIVE_MS = 2 * 60 * 60 * 1000;
 
 // Everything the trailer page shows about where a trailer is.
 //   row: its fleet board row

@@ -236,7 +236,10 @@ app.get('/rest/o/:org/g/:group/d/:id/loc', (req, res) => {
     const t = byIc2Id.get(parseInt(req.params.id))
     const pos = t && trailerPosition(t)
     if (!pos) return res.status(404).json({ data: [] })
-    res.json({ data: [{ la: pos.lat, lo: pos.lon, ts: Math.floor(Date.now() / 1000) }] })
+    // As InControl does it: the time the router took the position, in InControl's own clock (U.S. Central)
+    // with no zone. An online router's is a few minutes old; an offline router's is from before it went quiet.
+    const taken = cellular(t).online ? Date.now() - Math.round(1 + t.seed * 12) * 60000 : Date.now() - (staleDaysOf(t) || 2) * 86400000
+    res.json({ data: [{ la: pos.lat, lo: pos.lon, ts: new Date(taken - 6 * 3600000).toISOString().slice(0, 19) }] })
 })
 
 // ---------- Odoo (read-only fake) ----------
