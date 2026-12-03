@@ -12,22 +12,24 @@ import { clockProblem } from './vrmMeta.js';
 import { summarizeRouter, cerboLinkNote, CAMERA_GRACE_MS } from './routerClients.js';
 import { getCompanies, getRentals } from '../db.js';
 import { batteryFor } from '../config.js';
-import { hasVrmData, todayStr, formatAge, parseDeviceTime } from '../lib/util.js';
+import { hasVrmData, todayStr, formatAge } from '../lib/util.js';
 import { computeAlerts } from './alerts.js';
 import { computeTechStatus, computeHealthGrade, silentTelemetryStatus } from './intelligence.js';
 import { refreshRoster, getRoster } from './roster.js';
 import { siteSubscriptions } from './siteSubs.js';
+import { routerOfflineAt } from './ic2Time.js';
 
 // Sort order: things to act on first, the yard last
 const SEVERITY = { offline: 0, attention: 1, watch: 2, unknown: 3, good: 4, inactive: 5 };
 
 // When the trailer last sent anything. VRM time if there is a Cerbo (stale or
 // not, so a silent Cerbo shows how long it has been silent); otherwise the
-// router's last check-in. An offline router's poll time is not "last seen".
+// router's last check-in: for an offline router, when InControl says it went offline (ic2Time.js),
+// never the time it was polled.
 // Once the router is down too, it is whichever of the two was heard from last: a Cerbo that dropped off
 // days before its router did would otherwise make a trailer that went dark an hour ago look days gone.
 export function lastSeenFor(snap, pw) {
-    const routerSeen = pw?.online ? null : parseDeviceTime(pw?.last_online);
+    const routerSeen = routerOfflineAt(pw);
     if (snap?.vrm_timestamp) return routerSeen != null ? Math.max(snap.vrm_timestamp, routerSeen) : snap.vrm_timestamp;
     if (pw?.online) return pw.timestamp || null;
     return routerSeen ?? snap?.timestamp ?? null;

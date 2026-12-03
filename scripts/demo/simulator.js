@@ -157,6 +157,9 @@ app.post('/api/oauth2/token', (req, res) => {
     res.json({ access_token: 'sim-token', refresh_token: 'sim-refresh', expires_in: 86400 })
 })
 
+// A time the way InControl writes it: America/Chicago's wall clock, no zone
+const ic2Stamp = (ms) => new Date(ms).toLocaleString('sv-SE', { timeZone: 'America/Chicago' }).replace(' ', 'T')
+
 function device(t) {
     const c = cellular(t)
     const pos = trailerPosition(t)
@@ -169,8 +172,11 @@ function device(t) {
         fw_ver: '8.4.1',
         client_count: c.online ? 3 + Math.round(t.seed * 3) : 0,
         uptime: c.online ? 86400 * (3 + Math.round(t.seed * 20)) : 0,
-        // InControl reports this as "YYYY-MM-DD HH:MM:SS"
-        last_online: c.online ? null : new Date(Date.now() - (staleDaysOf(t) || 2) * 86400000).toISOString().slice(0, 19).replace('T', ' '),
+        // As InControl does it: times on the group's own clock (U.S. Central) with no zone. last_online is
+        // when the router last CAME online; offline_at is when it went offline.
+        last_online: ic2Stamp(Date.now() - ((c.online ? 0 : staleDaysOf(t) || 2) + 3 + Math.round(t.seed * 9)) * 86400000),
+        offline_at: c.online ? null : ic2Stamp(Date.now() - (staleDaysOf(t) || 2) * 86400000),
+        group_timezone_label: 'America/Chicago',
         gps_support: true,
         gps_exist: !!pos,
         latitude: pos?.lat ?? null,
@@ -239,7 +245,7 @@ app.get('/rest/o/:org/g/:group/d/:id/loc', (req, res) => {
     // As InControl does it: the time the router took the position, in InControl's own clock (U.S. Central)
     // with no zone. An online router's is a few minutes old; an offline router's is from before it went quiet.
     const taken = cellular(t).online ? Date.now() - Math.round(1 + t.seed * 12) * 60000 : Date.now() - (staleDaysOf(t) || 2) * 86400000
-    res.json({ data: [{ la: pos.lat, lo: pos.lon, ts: new Date(taken - 6 * 3600000).toISOString().slice(0, 19) }] })
+    res.json({ data: [{ la: pos.lat, lo: pos.lon, ts: ic2Stamp(taken) }] })
 })
 
 // ---------- Odoo (read-only fake) ----------

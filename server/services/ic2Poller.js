@@ -1,7 +1,7 @@
 import { IC2_ORG_ID, IC2_GROUP_ID, IC2_CLIENT_ID, IC2_CLIENT_SECRET } from '../config.js';
 import {
     pepwaveCache, gpsCache, ic2DeviceIdToSiteId, ic2DeviceIdToName,
-    dbAvailable, sitesCache, offlineTimestamps,
+    dbAvailable, sitesCache, offlineTimestamps, ic2Clock,
     setLastIc2Poll, setBandwidthLoggedOnce, bandwidthLoggedOnce,
 } from '../state.js';
 import { ic2Fetch, extractCellularInfo, extractWanInterfaces } from './ic2Client.js';
@@ -85,6 +85,17 @@ export async function pollIc2Devices() {
         // Fetch devices from BIGView group only (group 1 has full status data including usage)
         const result = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/d?has_status=true`);
         const devices = result.data || [];
+        // The zone InControl's times are in: a router's group names it. If the list leaves it out, one
+        // router's own record has it.
+        const zone = devices.find(d => d.group_timezone_label)?.group_timezone_label || null;
+        if (zone) ic2Clock.tz = zone;
+        else if (!ic2Clock.tz && devices[0]) {
+            try {
+                const one = await ic2Fetch(`/rest/o/${IC2_ORG_ID}/g/${IC2_GROUP_ID}/d/${devices[0].id}`);
+                const d = Array.isArray(one.data) ? one.data[0] : one.data;
+                if (d?.group_timezone_label) ic2Clock.tz = d.group_timezone_label;
+            } catch { /* the offset worked out from the online routers stands in */ }
+        }
 
         let onlineCount = 0;
         let offlineCount = 0;
@@ -204,7 +215,11 @@ export async function pollIc2Devices() {
                 tx_mb: txMb,
                 rx_mb: rxMb,
                 wan_ip: dev.wtp_ip || cellular?.ip || null,
+                // InControl's own clock, no zone (services/ic2Time.js). last_online: when it last came online;
+                // offline_at: when it went offline.
                 last_online: dev.last_online || null,
+                offline_at: dev.offline_at || null,
+                timezone: dev.group_timezone_label || null,
                 tags: dev.tags || [],
                 gps_support: dev.gps_support || false,
                 gps_exist: dev.gps_exist || false,

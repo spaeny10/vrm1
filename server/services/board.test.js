@@ -79,12 +79,12 @@ snapshotCache.set(760760, snap(760760, 'Trailer 760', 5 * 60 * 1000, 31));
 snapshotCache.set(770770, snap(770770, 'Trailer 770', 3 * 24 * HOUR, 60));
 const utc = (t) => new Date(t).toISOString().slice(0, 19).replace('T', ' ');
 pepwaveCache.set('Trailer 760', router(76, 'Trailer 760', true));
-pepwaveCache.set('Trailer 770', router(77, 'Trailer 770', false, { last_online: utc(now - HOUR) }));
+pepwaveCache.set('Trailer 770', router(77, 'Trailer 770', false, { last_online: utc(now - 9 * HOUR), offline_at: utc(now - HOUR), timezone: 'UTC' }));
 pepwaveCache.set('Trailer 619', router(156, 'Trailer 619', true));
 pepwaveCache.set('Trailer 572', router(96, 'Trailer 572', true));
 pepwaveCache.set('trailer 574 ', router(89, 'trailer 574 ', true)); // sloppy name in IC2
 pepwaveCache.set('Trailer 617', router(120, 'Trailer 617', true));
-pepwaveCache.set('Trailer 548', router(60, 'Trailer 548', false, { last_online: '2026-10-30 06:40:00' }));
+pepwaveCache.set('Trailer 548', router(60, 'Trailer 548', false, { last_online: '2026-10-28 09:00:00', offline_at: '2026-10-30 06:40:00', timezone: 'UTC' }));
 pepwaveCache.set('Trailer 502', router(8, 'Trailer 502', true));
 pepwaveCache.set('Trailer 700', router(70, 'Trailer 700', false));
 pepwaveCache.set('Trailer 740', router(74, 'Trailer 740', true));
@@ -149,7 +149,7 @@ test('router and Cerbo both down is offline, and last_seen is the Cerbo time, no
 });
 
 test('offline router-only device reports its last check-in, not the poll time', async () => {
-    pepwaveCache.set('Trailer 501', router(1, 'Trailer 501', false, { last_online: '2026-01-10 12:00:00' }));
+    pepwaveCache.set('Trailer 501', router(1, 'Trailer 501', false, { last_online: '2026-01-05 08:00:00', offline_at: '2026-01-10 12:00:00', timezone: 'UTC' }));
     const r = (await buildTrailerBoard()).find(x => x.unit === 'Trailer 501');
     assert.equal(r.health, 'offline');
     assert.ok(now - r.last_seen > 24 * HOUR);

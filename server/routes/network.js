@@ -2,7 +2,7 @@ import { getPepwaveDailyUsage, getPepwaveHistory } from '../db.js';
 import { dbAvailable, lastIc2Poll, offlineTimestamps, pepwaveCache, routerClients } from '../state.js';
 import { summarizeRouter, clientsStatus } from '../services/routerClients.js';
 import { rosterEntryForRouter } from '../services/roster.js';
-import { parseDeviceTime } from '../lib/util.js';
+import { routerOfflineAt } from '../services/ic2Time.js';
 import { requireRole } from '../middleware/auth.js';
 import { ic2Fetch } from '../services/ic2Client.js';
 import { IC2_ORG_ID, IC2_GROUP_ID } from '../config.js';
@@ -17,9 +17,9 @@ app.get('/api/fleet/network', (req, res) => {
         const owner = rosterEntryForRouter(r.id);
         return {
             ...r,
-            // When InControl last heard from it; our own "first seen offline" only as a fallback,
+            // When InControl says it went offline; our own "first seen offline" only as a fallback,
             // because that resets to now whenever this server restarts
-            offline_since: r.online ? null : (parseDeviceTime(r.last_online) ?? offlineTimestamps.get(r.name) ?? null),
+            offline_since: r.online ? null : (routerOfflineAt(r) ?? offlineTimestamps.get(r.name) ?? null),
             // The trailer this router belongs to. A router in the yard being off is not a problem.
             unit: owner?.unit || r.name,
             trailer_key: owner?.key || null,

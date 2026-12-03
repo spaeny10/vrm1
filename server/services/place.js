@@ -13,6 +13,7 @@ import { getPlace, savePlace } from '../db.js';
 import { getRoster } from './roster.js';
 import { km } from './siteSetup.js';
 import { parseDeviceTime } from '../lib/util.js';
+import { ic2Time } from './ic2Time.js';
 
 // A spot, to three decimal places of a degree (about 100 m)
 export const placeKey = (lat, lng) => `${Number(lat).toFixed(3)},${Number(lng).toFixed(3)}`;
@@ -105,14 +106,15 @@ export function ic2ClockOffset(stamps, now = Date.now()) {
 // Without a usable stamp, an online router's position is taken as of when it was read, and an
 // offline router's has no known age.
 export function fixTime(loc, dev, offsetMs, readAt = Date.now()) {
-    const stamp = offsetMs == null ? null : parseDeviceTime(loc?.ts);
-    if (stamp != null) return Math.min(stamp + offsetMs, readAt);
+    // on the group's own clock when InControl names its zone (right in summer and winter), else by the offset
+    const stamp = ic2Time(loc?.ts, dev?.group_timezone_label ?? dev?.timezone ?? null, offsetMs);
+    if (stamp != null) return Math.min(stamp, readAt);
     return dev?.status === 'online' || dev?.online === true ? readAt : null;
 }
 
 // One router's position, as the pollers keep it
 export function gpsEntry(loc, dev, readAt = Date.now()) {
-    return { latitude: loc.la, longitude: loc.lo, updatedAt: readAt, stamp: loc.ts ?? null, online: dev?.status === 'online', fixAt: fixTime(loc, dev, ic2Clock.offsetMs, readAt) };
+    return { latitude: loc.la, longitude: loc.lo, updatedAt: readAt, stamp: loc.ts ?? null, online: dev?.status === 'online', tz: dev?.group_timezone_label ?? null, fixAt: fixTime(loc, dev, ic2Clock.offsetMs, readAt) };
 }
 
 // After every router has been read: settle InControl's clock from the online ones, then date each position by it
@@ -120,7 +122,7 @@ export function settleFixTimes(now = Date.now()) {
     const kept = [...gpsCache.values()].filter(g => g.stamp !== undefined);
     const offset = ic2ClockOffset(kept.filter(g => g.online && g.stamp).map(g => g.stamp), now);
     if (offset != null) ic2Clock.offsetMs = offset;
-    for (const g of kept) g.fixAt = fixTime({ ts: g.stamp }, { online: g.online }, ic2Clock.offsetMs, g.updatedAt);
+    for (const g of kept) g.fixAt = fixTime({ ts: g.stamp }, { online: g.online, timezone: g.tz }, ic2Clock.offsetMs, g.updatedAt);
     return ic2Clock.offsetMs;
 }
 
