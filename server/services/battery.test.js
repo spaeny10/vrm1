@@ -1,7 +1,7 @@
 // What battery a trailer carries, and whose percentage to show.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readBattery, batteryFindings, cerboStartedAt, hourlySoc } from './battery.js';
+import { readBattery, batteryFindings, cerboStartedAt, hourlySoc, coldChargeFinding } from './battery.js';
 
 const T = 1796246719;
 const rec = (Device, instance, code, rawValue, description = code, formattedValue = String(rawValue)) => ({ Device, instance, code, rawValue, description, formattedValue, timestamp: T });
@@ -53,6 +53,28 @@ test('alarms and charger errors are read from the codes VRM actually sends', () 
         rec('Solar Charger', 288, 'ScERR', 33, 'Error code', '#33 Input voltage too high')]);
     assert.deepEqual(b.alarms, ['Cell Imbalance']);            // a warning is not an alarm; the BMS's low-charge flag is left out
     assert.equal(b.charger_error, '#33 Input voltage too high');
+});
+
+test('a cold battery is its own thing: watched, and attention only once it is also low', () => {
+    // Trailer 560, 4 Dec 2026: cells at 4 °C, the BMS's low charge temperature alarm up, charging still allowed
+    const cold = readBattery([...bms(83, [rec('Battery Monitor', 512, 'ALCT', 2, 'Low charge temperature alarm', 'Alarm'), rec('Battery Monitor', 512, 'mcc', 80)])]);
+    assert.deepEqual([cold.alarms, cold.cold_charge, cold.other_alarms, cold.bms.charge_limit_a], [['Low charge temperature'], true, [], 80]);
+    assert.deepEqual(coldChargeFinding(cold, 83, '39°F'), { level: 'watch', text: 'Battery cold (39°F): BMS low charge temperature alarm' });
+    // the same battery run down: now it matters that it is cold
+    assert.deepEqual(coldChargeFinding(cold, 35.4, '39°F'), { level: 'attention', text: 'Battery cold (39°F) and at 35%: BMS low charge temperature alarm' });
+    assert.equal(coldChargeFinding(cold, 40, '39°F').level, 'watch');
+    // how full it is not known: it is not called low
+    assert.deepEqual(coldChargeFinding(cold, null, null), { level: 'watch', text: 'Battery cold: BMS low charge temperature alarm' });
+    // the BMS has stopped the chargers altogether
+    const stopped = readBattery([...bms(70, [rec('Battery Monitor', 512, 'ALCT', 2, 'Low charge temperature alarm', 'Alarm'), rec('Battery Monitor', 512, 'mcc', 0)])]);
+    assert.equal(coldChargeFinding(stopped, 70, '30°F').text, 'Battery cold (30°F): BMS low charge temperature alarm, charging stopped until it warms');
+    // another alarm beside it stays an alarm
+    const both = readBattery([...bms(60, [rec('Battery Monitor', 512, 'ALCT', 2, 'Low charge temperature alarm', 'Alarm'), rec('Battery Monitor', 512, 'ACI', 2, 'Cell Imbalance alarm', 'Alarm')])]);
+    assert.deepEqual([both.cold_charge, both.other_alarms, both.alarms], [true, ['Cell Imbalance'], ['Low charge temperature', 'Cell Imbalance']]);
+    // a warning is not the alarm, and no alarm is no finding
+    const warned = readBattery([...bms(60, [rec('Battery Monitor', 512, 'ALCT', 1, 'Low charge temperature alarm', 'Warning')])]);
+    assert.deepEqual([warned.cold_charge, coldChargeFinding(warned, 30, '41°F')], [false, null]);
+    assert.equal(coldChargeFinding(null, 30, null), null);
 });
 
 test('what the battery says about itself', () => {

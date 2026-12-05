@@ -7,7 +7,7 @@ import { getSetting, getDailyEnergy, getMaintenanceStatsBySite } from '../db.js'
 import { fetchSolarIrradiance, computeAstronomicalPSH } from './weather.js';
 import { addDays } from '../lib/days.js';
 import { voltageIssueText } from './voltageCheck.js';
-import { batteryFindings } from './battery.js';
+import { batteryFindings, coldChargeFinding } from './battery.js';
 import { fmtTempF, hasVrmData, todayStr, extractMpptState, mpptStateToString, getPepwaveForTrailer, findPepwaveByName, formatAge } from '../lib/util.js';
 
 // Refresh the per-trailer maintenance stats used by computeHealthGrade.
@@ -426,10 +426,14 @@ export function computeTechStatus(siteId, alertsMap) {
 
     // --- NEEDS ATTENTION triggers ---
 
-    // Active alarm or error from VRM
-    if (snapshot.alarm_reason) {
-        reasons.push(`Battery alarm: ${snapshot.alarm_reason}`);
+    // Active alarm or error from VRM. The BMS's low charge temperature alarm is taken on its own below:
+    // a cold morning is not a trailer in trouble.
+    const otherAlarms = snapshot.battery?.other_alarms ? snapshot.battery.other_alarms.join(', ') : snapshot.alarm_reason;
+    if (otherAlarms) {
+        reasons.push(`Battery alarm: ${otherAlarms}`);
     }
+    const cold = coldChargeFinding(snapshot.battery, soc, snapshot.battery_temp != null ? fmtTempF(snapshot.battery_temp) : null);
+    if (cold?.level === 'attention') reasons.push(cold.text);
     if (snapshot.error_code) {
         reasons.push(`Solar charger error: ${snapshot.error_code}`);
     }
@@ -469,10 +473,13 @@ export function computeTechStatus(siteId, alertsMap) {
         reasons.push(`Battery draining ${Math.abs(socTrend.slopePerDay).toFixed(1)}% a day, critical ${when}`);
     }
 
-    if (reasons.length > 0) return { status: 'attention', reason: reasons.join('; ') };
+    // (a trailer that needs attention for another reason still says it is cold)
+    if (reasons.length > 0) return { status: 'attention', reason: [...reasons, cold?.level === 'watch' ? cold.text : null].filter(Boolean).join('; ') };
 
     // --- WATCH triggers ---
     const watchReasons = [];
+
+    if (cold?.level === 'watch') watchReasons.push(cold.text);
 
     // Low SOC (20-40%)
     if (soc !== null && soc >= 20 && soc < 40) {

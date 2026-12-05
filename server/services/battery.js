@@ -26,6 +26,8 @@ export const SHUNT_OUT_OF_STEP = 15;       // points between the shunt and the B
 // left out: on the standard build it rests on a percentage OMNI does not rely on.
 const ALARM_CODES = new Set(['AL', 'AH', 'ALT', 'AHT', 'ACI', 'AHC', 'AHD', 'AHCT', 'ALCT', 'AIE', 'AHCV', 'AM']);
 
+const COLD_CHARGE_CODE = 'ALCT';
+
 // records: a Cerbo's current readings (after liveRecords / readableRecords)
 // listed:  everything VRM lists for it, stale or not. Which build it is shows there even when the BMS has
 //          stopped talking to the Cerbo (Trailer 5015's had been silent fifteen days).
@@ -47,6 +49,8 @@ export function readBattery(records = [], listed = records) {
         modules_online: get(bmsRecs, 'mon'), modules_offline: get(bmsRecs, 'mof'),
         min_cell_v: get(bmsRecs, 'mcV'), max_cell_v: get(bmsRecs, 'McV'),
         remaining_ah: get(bmsRecs, 'ca'), temp_c: get(bmsRecs, 'BT'),
+        // the most the BMS will let the chargers put in right now (0: it has stopped charging)
+        charge_limit_a: get(bmsRecs, 'mcc'),
         manufacturer: bmsRecs.find(r => r.code === 'Bm')?.rawValue || null,
     } : null;
     const shunt = shuntRecs ? { instance: shuntInstance, soc: get(shuntRecs, 'SOC'), capacity_ah: get(shuntRecs, 'ca'), consumed_ah: get(shuntRecs, 'CE') } : null;
@@ -62,8 +66,9 @@ export function readBattery(records = [], listed = records) {
     const measured = build === 'new' ? (system ?? bms?.soc ?? null) : null;
     const apart = shunt?.soc != null && bms?.soc != null ? Math.abs(shunt.soc - bms.soc) : null;
 
-    const alarms = records.filter(r => r.Device !== 'Gateway' && ALARM_CODES.has(r.code) && num(r) === 2)
-        .map(r => String(r.description || r.code).replace(/\s*alarm$/i, '').trim());
+    const raised = records.filter(r => r.Device !== 'Gateway' && ALARM_CODES.has(r.code) && num(r) === 2);
+    const nameOf = (r) => String(r.description || r.code).replace(/\s*alarm$/i, '').trim();
+    const alarms = raised.map(nameOf);
     const err = records.find(r => r.code === 'ScERR');
     return {
         build, bms, shunt, system_soc: system, bms_silent_since: bmsSilentSince,
@@ -71,6 +76,11 @@ export function readBattery(records = [], listed = records) {
         // a shunt nobody has set up counts down from 100% whatever the battery holds
         shunt_out_of_step: build === 'new' && apart != null && apart >= SHUNT_OUT_OF_STEP ? { shunt: shunt.soc, bms: bms.soc } : null,
         alarms: [...new Set(alarms)],
+        // The low charge temperature alarm is the weather, not a fault: a lithium battery near freezing is
+        // not charged hard, and the alarm clears as it warms. It is kept apart from the other alarms so a
+        // cold morning does not read as a trailer in trouble (services/intelligence.js decides what it means).
+        cold_charge: raised.some(r => r.code === COLD_CHARGE_CODE),
+        other_alarms: [...new Set(raised.filter(r => r.code !== COLD_CHARGE_CODE).map(nameOf))],
         charger_error: err && num(err) ? String(err.formattedValue || `code ${err.rawValue}`) : null,
     };
 }
@@ -86,6 +96,19 @@ export function batteryFindings(b) {
     if (lo != null && hi != null && hi - lo >= CELLS_APART_V) out.watch.push(`Battery cells ${(hi - lo).toFixed(2)} V apart (${lo.toFixed(2)} to ${hi.toFixed(2)} V)`);
     if (soh != null && soh > 0 && soh < 80) out.watch.push(`Battery health ${Math.round(soh)}%`);
     return out;
+}
+
+// A battery whose BMS has raised its low charge temperature alarm, in words, or null when it has not.
+//   b: readBattery(); soc: the percentage shown; temp: the battery temperature as text ("39°F"), if known
+// On its own it is something to watch. It needs attention once the battery is also low, because a cold
+// battery that is running down may not be able to charge back up.
+export const COLD_AND_LOW_SOC = 40;
+export function coldChargeFinding(b, soc, temp = null) {
+    if (!b?.cold_charge) return null;
+    const stopped = b.bms?.charge_limit_a === 0;
+    const low = soc != null && soc < COLD_AND_LOW_SOC;
+    const what = `Battery cold${temp ? ` (${temp})` : ''}${low ? ` and at ${Math.round(soc)}%` : ''}: BMS low charge temperature alarm${stopped ? ', charging stopped until it warms' : ''}`;
+    return { level: low ? 'attention' : 'watch', text: what };
 }
 
 // When the Cerbo last started, from its uptime (ms), or null

@@ -221,6 +221,25 @@ test('a long deficit streak on a full battery is watch, not attention', () => {
     assert.equal(computeTechStatus(840840, { 840840: 6 }).status, 'attention');
 });
 
+test('a cold battery alone is watch; cold and low, or another alarm, is attention', () => {
+    const coldSnap = (soc, extra = {}) => ({ ...snap(850850, 'Trailer 850', 5 * 60 * 1000, soc), battery_temp: 4, alarm_reason: 'Low charge temperature',
+        battery: { cold_charge: true, other_alarms: [], alarms: ['Low charge temperature'], bms: { charge_limit_a: 80 } }, ...extra });
+    pepwaveCache.set('Trailer 850', router(85, 'Trailer 850', true));
+    // Trailer 560's morning: 83%, cells at 39°F
+    snapshotCache.set(850850, coldSnap(83));
+    assert.deepEqual(computeTechStatus(850850, {}), { status: 'watch', reason: 'Battery cold (39°F): BMS low charge temperature alarm' });
+    // run down as well
+    snapshotCache.set(850850, coldSnap(35));
+    assert.deepEqual(computeTechStatus(850850, {}), { status: 'attention', reason: 'Battery cold (39°F) and at 35%: BMS low charge temperature alarm' });
+    // a real alarm beside the cold one
+    snapshotCache.set(850850, coldSnap(83, { alarm_reason: 'Low charge temperature, Cell Imbalance', battery: { cold_charge: true, other_alarms: ['Cell Imbalance'], bms: {} } }));
+    assert.deepEqual(computeTechStatus(850850, {}), { status: 'attention', reason: 'Battery alarm: Cell Imbalance; Battery cold (39°F): BMS low charge temperature alarm' });
+    // a reading from before the battery's own detail was kept: the alarm text is all there is, and it stays an alarm
+    snapshotCache.set(850850, { ...snap(850850, 'Trailer 850', 5 * 60 * 1000, 83), alarm_reason: 'High temperature' });
+    assert.deepEqual(computeTechStatus(850850, {}), { status: 'attention', reason: 'Battery alarm: High temperature' });
+    snapshotCache.delete(850850); pepwaveCache.delete('Trailer 850');
+});
+
 test('by default a silent Cerbo with the router online is not flagged: the trailer is up, its power is just not seen', async () => {
     fleetRules.cerbo_silent = 'ignore';
     try {
